@@ -7,6 +7,15 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.15"
+keywords = ["aws", "sts", "credentials", "ai-agents", "mcp", "security"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Security",
+]
 dependencies = [
     "boto3>=1.45.5",
     "botocore[crt]>=1.45.5",
@@ -15,6 +24,11 @@ dependencies = [
     "pydantic>=2.14.4",
     "typer>=0.29.5",
 ]
+
+[project.urls]
+Repository = "https://github.com/vsevolodbazhan/narrowkey"
+Issues = "https://github.com/vsevolodbazhan/narrowkey/issues"
+Changelog = "https://github.com/vsevolodbazhan/narrowkey/blob/main/CHANGELOG.md"
 
 [project.scripts]
 narrowkey = "narrowkey.cli:app"
@@ -57,6 +71,8 @@ error-on-warning = true
 [tool.rumdl]
 flavor = "gfm"
 disable = ["MD013"]
+# release-please writes the changelog.
+exclude = ["CHANGELOG.md"]
 
 [tool.rumdl.per-file-ignores]
 "README.md" = ["MD033", "MD041"]

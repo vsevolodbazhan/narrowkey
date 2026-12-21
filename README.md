@@ -75,3 +75,4 @@ All technical documentation lives in `docs/` (written in ASD-STE100 Simplified T
 - [Setup and usage](docs/usage.md) — host configuration, policies, tasks, sandboxed agent runs, MCP tools, audit logs, and closing tasks.
 - [Technical specification](docs/spec.md) — scope discovery, decision rules, three-stage AWS STS scoping, sandbox boundaries, emergency revocation, and acceptance criteria.
 - [Development and testing](docs/testing.md) — offline test suite, commit checks, CI, live AWS enforcement tests, and live reviewer model checks.
+- [Releases](docs/releasing.md) — versioning, release pull requests, and publishing to PyPI.
