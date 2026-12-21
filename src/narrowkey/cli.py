@@ -27,6 +27,7 @@ def terminal():
 
 
 def show(response):
+    response = client.with_run(response)
     typer.echo(json.dumps(response, ensure_ascii=True))
     if "error" in response:
         raise typer.Exit(1)

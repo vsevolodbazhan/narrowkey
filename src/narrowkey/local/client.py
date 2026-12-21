@@ -12,6 +12,25 @@ from .schema import require
 from .transport import rpc
 
 
+def launcher():
+    """The absolute command that runs Narrowkey, so agents need not have it on PATH."""
+    script = Path(sys.executable).with_name("narrowkey")
+    return [str(script)] if script.is_file() else [sys.executable, "-I", "-m", "narrowkey"]
+
+
+def with_run(reply):
+    """Add the exact command prefix to each grant an agent can run commands with."""
+    if isinstance(reply, list):
+        return [with_run(r) for r in reply]
+    if not isinstance(reply, dict):
+        return reply
+    reply = {k: with_run(v) for k, v in reply.items()}
+    # The profile name works only inside `exec`, so agents get the command instead.
+    if "grant_id" in reply and reply.pop("profile", None):
+        reply["run"] = shlex.join([*launcher(), "exec", "--grant", reply["grant_id"], "--"])
+    return reply
+
+
 def execute(grant_id, command):
     result = rpc("profile", grant_id=grant_id)
     require(
@@ -64,12 +83,12 @@ def mcp_server(client_name=None):
 
     @server.tool(description=TASK)
     async def create_task(ctx: Context, request: dict) -> dict:
-        return await inline.call(ctx, "create_task", request)
+        return with_run(await inline.call(ctx, "create_task", request))
 
     @server.tool()
     async def get_request(ctx: Context, request_id: str) -> dict:
         """Poll a pending task or grant. Check blocking indexes before narrowing a request."""
-        return await inline.call(ctx, "get_request", {"request_id": request_id})
+        return with_run(await inline.call(ctx, "get_request", {"request_id": request_id}))
 
     @server.tool()
     def get_task(task_id: str) -> dict:
@@ -79,12 +98,12 @@ def mcp_server(client_name=None):
     @server.tool()
     async def request_access(ctx: Context, request: dict) -> dict:
         """Request a grant with task_id, region, statements, justification, evidence and seconds."""
-        return await inline.call(ctx, "request_access", request)
+        return with_run(await inline.call(ctx, "request_access", request))
 
     @server.tool()
     def list_grants(task_id: str) -> dict:
         """Find an existing live grant for a task before requesting a new one."""
-        return rpc("list_grants", task_id=task_id)
+        return with_run(rpc("list_grants", task_id=task_id))
 
     @server.tool()
     def read_with_grant(grant_id: str) -> dict:

@@ -886,3 +886,22 @@ def test_form_has_no_fields_and_accept_approves():
     for action in ("decline", "cancel"):
         assert not inline.approved(types.ElicitResult(action=action), label)
     assert not inline.approved(SimpleNamespace(action="accept"), label)
+
+
+def test_grant_reply_gives_run_command_instead_of_profile():
+    import shlex
+    import sys
+
+    from narrowkey.local import client
+
+    reply = client.with_run(
+        {"status": "approved", "result": {"grant_id": "g-1", "profile": "narrowkey-g-1"}}
+    )
+    run = reply["result"]["run"]
+    assert "profile" not in reply["result"]
+    words = shlex.split(run)
+    assert words[-4:] == ["exec", "--grant", "g-1", "--"]
+    assert words[0].startswith(str(Path(sys.executable).parent))
+    listed = client.with_run({"grants": [{"grant_id": "g-2", "profile": "p"}, {"grant_id": "g-3"}]})
+    assert "run" in listed["grants"][0]
+    assert "run" not in listed["grants"][1]

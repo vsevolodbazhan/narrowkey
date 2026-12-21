@@ -915,6 +915,9 @@ If the owner declines, issue nothing. Keep that feedback on the denial.
 The agent can omit entry 2 and send the two independent reads together, even while the original request waits.
 
 After approval, run the program under `narrowkey exec --grant ID -- python investigate.py` with the returned grant ID.
+The grant reply gives this command prefix as `run`, with the absolute path to Narrowkey.
+Agents often do not have `narrowkey` on their PATH.
+The reply does not give the internal profile name. That name works only inside `exec`.
 The program uses one [Boto3 session](https://docs.aws.amazon.com/boto3/latest/reference/core/session.html) and selects endpoints through its clients.
 
 ```python
