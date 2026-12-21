@@ -27,6 +27,8 @@ def policy_mode(policy):
     if policy.get("reviewer"):
         return "AI reviewer (" + literal(policy["reviewer"]["model"]) + ")"
     if policy.get("scope_source") == "task":
+        if policy.get("defaults", {}).get("decision") == "allow":
+            return "Approve low-risk access automatically"
         return "Ask me each time"
     return "Custom rules"
 
@@ -40,6 +42,7 @@ class Decision:
 
 
 WIDTH = 11
+MARKS = {"allow": "Automatic", "review": "Reviewer", "ask": "Ask", "deny": "Blocked"}
 
 
 def human(action):
@@ -90,9 +93,13 @@ def describe(message, inline=False):
         if identity:
             add("Account", f"{literal(identity['Account'])} / {literal(role(identity))}", True)
 
-    def scope(statements, label="Access"):
+    def scope(statements, label="Access", decisions=None):
+        # Name what happens to each permission, unless the owner decides all of them.
+        marks = None
+        if decisions and set(decisions) != {"ask"}:
+            marks = [MARKS[d] for d in decisions]
         for i, st in enumerate(statements):
-            add(label if i == 0 else "", access(st), True)
+            add(marks[i] if marks else label if i == 0 else "", access(st), True)
             if st.get("generated_resources"):
                 notes.append("Repeated creation can incur costs and persist after expiry.")
 
@@ -126,7 +133,7 @@ def describe(message, inline=False):
         title, accept = "New task", "Approve"
         headline = literal(task["goal"])
         account()
-        scope(task["scope"]["statements"])
+        scope(task["scope"]["statements"], decisions=message.get("decisions"))
         add("Until", when(task["deadline"]))
     elif op == "grant":
         title, accept = "Access request", "Approve"

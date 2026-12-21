@@ -55,7 +55,7 @@ class Policy:
         self.ceiling = ()
         if self.manual:
             require(
-                self.default in ("ask", "review")
+                self.default in ("ask", "review", "allow")
                 and not {"permissions", "ceiling"}.intersection(data)
             )
         else:
@@ -109,7 +109,12 @@ class Policy:
         for part in parts or [st]:
             hits = [d for rule, d in self.rules if rule.covers(part)]
             # A review default sends eligible reads to the reviewer. Risk keeps others at ask.
-            fallback = "review" if self.default == "review" else strictest(["ask", self.default])
+            # In task mode, allow means: low-risk actions inside the approved task need no one.
+            # The risk floor above still sends other actions to the owner or denies them.
+            if self.default == "review" or (self.manual and self.default == "allow"):
+                fallback = self.default
+            else:
+                fallback = strictest(["ask", self.default])
             choices.append(strictest(hits) if hits else fallback)
             for rule, d in self.rules:
                 if d in ("ask", "deny") and any(

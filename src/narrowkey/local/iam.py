@@ -80,6 +80,30 @@ SENSITIVE = {
     "rds-db:connect",
     "lambda:InvokeFunction",
     "states:StartExecution",
+    # AWS calls these Read, but they return secret values or connection passwords.
+    "ssm:GetParameterHistory",
+    "glue:GetConnection",
+    "glue:GetConnections",
+    "ec2:GetConsoleOutput",
+    # Environment variables in these configurations often hold secrets.
+    "ecs:DescribeTaskDefinition",
+    "codebuild:BatchGetProjects",
+    "batch:DescribeJobDefinitions",
+    "glue:GetJob",
+    "glue:GetJobs",
+    "elasticbeanstalk:DescribeConfigurationSettings",
+    "amplify:GetApp",
+    "codepipeline:GetPipeline",
+    # Source code, templates and images, which often contain secrets.
+    "codecommit:GetFile",
+    "codecommit:GetBlob",
+    "codecommit:GetFolder",
+    "cloudformation:GetTemplate",
+    "ecr:BatchGetImage",
+    "ecr:GetDownloadUrlForLayer",
+    "lambda:GetLayerVersion",
+    # A receive hides the message from other consumers until its visibility timeout.
+    "sqs:ReceiveMessage",
 }
 VARIABLE = re.compile(r"\$\{([^}]+)\}")
 

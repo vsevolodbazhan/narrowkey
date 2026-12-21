@@ -1220,3 +1220,63 @@ def test_task_can_allow_one_level_listings_at_any_depth(local):
         b.dispatch("request_access", {**base, **folders(prefix)}, PEER)
         assert respond(b)["status"] == "accepted"
     assert b.tasks[tid].targets == {(BUCKET, "/")}
+
+
+SECRET_BEARING = [
+    "secretsmanager:GetSecretValue",
+    "ssm:GetParameter",
+    "ssm:GetParameterHistory",
+    "kms:Decrypt",
+    "ec2:GetPasswordData",
+    "ec2:GetConsoleOutput",
+    "glue:GetConnection",
+    "lambda:GetFunctionConfiguration",
+    "ecs:DescribeTaskDefinition",
+    "codebuild:BatchGetProjects",
+    "batch:DescribeJobDefinitions",
+    "codecommit:GetFile",
+    "cloudformation:GetTemplate",
+    "ecr:BatchGetImage",
+    "sqs:ReceiveMessage",
+]
+
+
+@pytest.mark.parametrize("action", SECRET_BEARING)
+def test_secret_bearing_reads_are_never_automatic(action):
+    # A catalog refresh must not move these into the automatic group.
+    assert action in catalog()[1]
+    assert Statement(HOME, action, ()).risk() != "allow"
+
+
+def test_low_risk_mode_marks_each_permission_on_the_task_form(local):
+    b = local
+    automatic = {
+        "version": 2,
+        "scope_source": "task",
+        "account": ACCOUNT,
+        "sts_region": HOME,
+        "defaults": {"decision": "allow"},
+    }
+    assert b.owner_policy(json.dumps(automatic), None)["applied"] is True
+    describe_instances = {"actions": ["ec2:DescribeInstances"], "region": HOME, "resources": ["*"]}
+    secret = {
+        "actions": ["secretsmanager:GetSecretValue"],
+        "region": HOME,
+        "resources": [f"arn:aws:secretsmanager:{HOME}:{ACCOUNT}:secret:db-AbCdEf"],
+    }
+    goal = {"goal": "Check the hosts", "scope": {"statements": [describe_instances, secret]}}
+    b.dispatch("create_task", goal, PEER)
+    with b.mutex:
+        msg = b.challenge()
+    assert msg["decisions"] == ["allow", "ask"]
+    body = describe(msg).body
+    assert "Automatic  ec2:DescribeInstances" in body
+    assert "Ask        secretsmanager:GetSecretValue" in body
+    with b.mutex:
+        b.answer(msg["request_id"], msg["nonce"], True)
+    tid = b.status(msg["request_id"])["result"]["task_id"]
+    base = {"task_id": tid, "seconds": 60, "justification": "j", "evidence": "e", "region": HOME}
+    granted = b.dispatch("request_access", {**base, **describe_instances}, PEER)
+    assert granted["status"] == "accepted"
+    assert granted["decided_by"] == "rule"
+    assert b.dispatch("request_access", {**base, **secret}, PEER)["status"] == "pending"

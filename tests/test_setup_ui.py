@@ -238,7 +238,7 @@ def test_ctrl_c_cancels_cleanly(broker, monkeypatch):
 def test_ai_reviewer_policy(monkeypatch):
     from narrowkey.local import reviewer
 
-    menus = iter([1])
+    menus = iter([2])
     # An unknown model is asked again.
     answers = iter(["fake-key", "typo/model", "example/model"])
     monkeypatch.setattr(reviewer, "catalog", lambda key: ({"vendor/decide"}, {"example/model"}))
@@ -980,7 +980,7 @@ def test_rerun_without_the_reviewer_key_can_skip_it(broker, monkeypatch):
     from narrowkey.local import reviewer
 
     monkeypatch.setattr(reviewer, "catalog", lambda key: (set(), {"example/model"}))
-    keys(monkeypatch, ENTER, DOWN, ENTER)  # profile, then "Use an AI reviewer"
+    keys(monkeypatch, ENTER, DOWN, DOWN, ENTER)  # profile, then "Use an AI reviewer"
     result, out = run("--no-agents", input="sk-or-test\nexample/model\n")
     assert result.exit_code == 0, out
     assert broker.key == "sk-or-test"

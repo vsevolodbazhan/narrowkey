@@ -144,9 +144,14 @@ def proposal(account, home):
     """Return (policy text, reviewer key or None)."""
     mode = ui.choose(
         "How should Narrowkey decide requests?",
-        ["Ask me each time", "Use an AI reviewer", "Configure custom rules"],
+        [
+            "Ask me each time",
+            "Approve low-risk access automatically",
+            "Use an AI reviewer",
+            "Configure custom rules",
+        ],
     )
-    if mode == 2:
+    if mode == 3:
         return policy_file(account, home)
     data = {
         "version": 2,
@@ -157,6 +162,8 @@ def proposal(account, home):
     }
     key = None
     if mode == 1:
+        data["defaults"] = {"decision": "allow"}
+    if mode == 2:
         key = reviewer_key()
         model = reviewer_model(key)
         data["reviewer"] = {"provider": "openrouter", "model": model}

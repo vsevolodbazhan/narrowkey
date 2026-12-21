@@ -193,6 +193,7 @@ Move it into Narrowkey? The AWS CLI will no longer see it. [Y/n]
 
 How should Narrowkey decide requests?
   > Ask me each time
+    Approve low-risk access automatically
     Use an AI reviewer
     Configure custom rules
 
@@ -436,6 +437,14 @@ A broken policy blocks new access. Tightening applies before the next delivery. 
 With **Ask me each time**, setup proposes a manual policy for owner approval. No hand-written file is necessary.
 Set `scope_source: task`, omit `ceiling`, and use `decision: ask`. In this mode, reject automatic rules and allow additional denials only.
 For each task the owner sets the ceiling directly on the task card. Show actions, resources, prefixes, and endpoint regions.
+
+**Approve low-risk access automatically** uses the same task policy with `decision: allow`.
+Inside an approved task, a grant of low-risk actions needs no decision. The [minimum decision](#minimum-decision) still applies.
+Other actions go to the owner, and critical actions are denied.
+Mark each permission on the task card with the decision it will get: `Automatic`, `Reviewer`, `Ask` or `Blocked`.
+Do not mark the permissions when the owner decides all of them.
+Some actions have the AWS Read level but return secrets, environment variables, source code or images, or change state.
+Keep them at `ask`. A test lists known cases so that a catalog refresh cannot make them automatic.
 Reject an empty scope. The task ceiling lasts for that task only. Ask for new grants outside an approved scoped unlock.
 For example, approving one log group lets the agent request a read there. It cannot request another group on that task.
 A later discovery outside this scope needs another task approval. It does not change the saved policy.

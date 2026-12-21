@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from mcp import types
 from mcp.shared.exceptions import MCPError, NoBackChannelError
 
-from .presentation import describe
+from .presentation import MARKS, describe
 from .schema import dumps
 from .transport import rpc
 
@@ -24,12 +24,19 @@ def form(msg):
     head, _, rest = view.body.partition("\n\n")
     lines = rest.splitlines()
     second = ""
-    first = next((i for i, line in enumerate(lines) if line.startswith("Access")), None)
+    labels = ("Access", *MARKS.values())
+    first = next((i for i, line in enumerate(lines) if line.split(" ", 1)[0] in labels), None)
     if first is not None:
+        label, _, value = lines[first].partition(" ")
+        marked = label != "Access"
         more = 0
-        while first + 1 + more < len(lines) and lines[first + 1 + more].startswith(" "):
+        while first + 1 + more < len(lines) and (
+            lines[first + 1 + more].startswith(" ")
+            or (marked and lines[first + 1 + more].split(" ", 1)[0] in MARKS.values())
+        ):
             more += 1
-        second = lines[first].removeprefix("Access").strip()
+        # A marked permission keeps its mark, so the folded form says what happens to it.
+        second = f"{label}: {value.strip()}" if marked else value.strip()
         if more:
             second += f" and {more} more"
         else:

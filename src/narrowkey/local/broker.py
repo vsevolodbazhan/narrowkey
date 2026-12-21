@@ -362,6 +362,7 @@ class Broker:
                 msg["client_name"] = c["client"][2]
             if op == "task":
                 msg["versions_required"] = version_targets(c["task"].bounds)
+                msg["decisions"] = [self.policy.decide(s) for s in c["task"].bounds]
             if op == "policy":
                 msg["digest"] = hashlib.sha256(dumps(c["input"]).encode()).hexdigest()
                 msg["closes_uncovered_tasks"] = True
