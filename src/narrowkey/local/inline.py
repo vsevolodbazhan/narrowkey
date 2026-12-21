@@ -36,22 +36,14 @@ def form(msg):
             lines.pop(first)
     title = f"Narrowkey {view.title[0].lower()}{view.title[1:]}: {head}"
     text = "\n".join([title, *([second] if second else []), "", *lines]).rstrip()
-    schema = {
-        "type": "object",
-        "properties": {
-            "decision": {"type": "string", "title": "Decision", "enum": ["Deny", view.accept]}
-        },
-        "required": ["decision"],
-    }
+    # No fields: the client's Accept approves and Decline denies, in one step.
+    schema = {"type": "object", "properties": {}}
     return text, schema, view.accept
 
 
 def approved(reply, label):
-    return (
-        isinstance(reply, types.ElicitResult)
-        and reply.action == "accept"
-        and reply.content == {"decision": label}
-    )
+    """Only an explicit Accept on this form approves. Decline, cancel and timeouts deny."""
+    return isinstance(reply, types.ElicitResult) and reply.action == "accept"
 
 
 class Inline:

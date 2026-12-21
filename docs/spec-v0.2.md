@@ -382,7 +382,9 @@ The owner must approve each preview task. A connected client can collect this de
 
 Desktop approval means a decision inside the agent conversation. The client renders a
 [form](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) with the broker's task or access summary.
-Put Deny first and make the user select a decision. An empty response, a dismissal or a generic tool approval grants nothing.
+The form has no fields. The client's accept action approves and its decline action denies.
+A dismissal, a timeout or a generic tool approval grants nothing.
+A client set to accept forms without the user can approve requests. Connect only clients that show each form.
 
 1. Setup registers each selected agent with `narrowkey mcp --client NAME` and records the name as a connected client.
    For a host that setup cannot edit, show the command to add. Clear the name when the user removes the agent or uninstalls.
