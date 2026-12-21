@@ -85,12 +85,20 @@ def profile_choice():
     return names[index], found[names[index]].get("region")
 
 
+GIVEN = {}
+
+
 def reviewer_key():
+    """Ask once per setup run. A restart clears the key, and Decisions may need it again."""
+    if "key" in GIVEN:
+        return GIVEN["key"]
     typer.echo("  OpenRouter receives the task goal, scope, request and evidence.")
     found = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if found and ui.confirm("Use OPENROUTER_API_KEY from your shell?", default=True):
-        return found
-    return typer.prompt("  OpenRouter key", hide_input=True)
+        GIVEN["key"] = found
+    else:
+        GIVEN["key"] = typer.prompt("  OpenRouter key", hide_input=True)
+    return GIVEN["key"]
 
 
 def reviewer_model(key):

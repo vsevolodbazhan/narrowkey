@@ -81,6 +81,7 @@ def broker(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def no_reviewer_key_in_shell(monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(wizard, "GIVEN", {})
 
 
 def keys(monkeypatch, *presses):
@@ -966,6 +967,10 @@ def test_reviewer_key_comes_from_the_shell_when_set(monkeypatch):
         typer, "prompt", lambda *a, **k: next(answers) if "[Y/n]" in a[0] else "typed"
     )
     assert wizard.reviewer_key() == "sk-or-shell"
+    # Asked once per setup run: a second call reuses the answer.
+    assert wizard.reviewer_key() == "sk-or-shell"
+    wizard.GIVEN.clear()
     assert wizard.reviewer_key() == "typed"
+    wizard.GIVEN.clear()
     monkeypatch.delenv("OPENROUTER_API_KEY")
     assert wizard.reviewer_key() == "typed"
