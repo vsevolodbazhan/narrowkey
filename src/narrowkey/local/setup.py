@@ -198,7 +198,8 @@ def summary(who, home, policy=None, clients=None):
         ui.row("Local protection", "Development")
         return
     ui.row("Decisions", policy_mode(policy) if policy else "Not set")
-    ui.row("Agents", ", ".join(LABELS.get(c, c) for c in clients or []) or "None")
+    ordered = sorted(clients or [], key=lambda c: list(LABELS).index(c) if c in LABELS else 99)
+    ui.row("Agents", ", ".join(LABELS.get(c, c) for c in ordered) or "None")
 
 
 def overview(info, policy):
@@ -263,6 +264,10 @@ def agents(current, agent=None):
             ui.warn(f"Could not configure {LABELS[name]}. Its settings changed during setup.")
             selected.remove(name)
     owner("clients", names=selected)
+    for name in [n for n in current if n not in selected]:
+        for path in integrations.remove([name]):
+            ui.warn(f"Kept {integrations.short(path)} because it changed after setup.")
+        ui.done(f"{LABELS[name]} disconnected")
     return selected, plans
 
 

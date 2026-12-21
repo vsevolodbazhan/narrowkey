@@ -499,3 +499,17 @@ def test_old_manifest_still_uninstalls(monkeypatch, tmp_path):
     assert integrations.remove() == []
     assert json.loads((tmp_path / ".gemini/settings.json").read_text()) == {"mcpServers": {}}
     assert not skill.exists()
+
+
+def test_clearing_an_agent_disconnects_it(broker, monkeypatch, tmp_path):
+    monkeypatch.setattr(integrations, "installed", lambda name: name in ("codex", "gemini"))
+    keys(monkeypatch, ENTER, ENTER, ENTER, ENTER)
+    assert run(input="\n")[0].exit_code == 0
+    assert broker.trusted() == {"codex", "gemini"}
+    keys(monkeypatch, *[DOWN] * 3, ENTER, SPACE, ENTER)  # Agents, then clear Codex
+    result, out = run()
+    assert result.exit_code == 0, out
+    assert "Agents            Codex, Gemini CLI" in out
+    assert "✓ Codex disconnected\n\nSetup complete" in out
+    assert broker.trusted() == {"gemini"}
+    assert "narrowkey" not in (tmp_path / "home/.codex/config.toml").read_text()
