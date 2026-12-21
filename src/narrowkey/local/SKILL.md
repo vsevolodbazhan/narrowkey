@@ -13,6 +13,19 @@ Never answer a form for the user. Use the CLI if MCP is unavailable.
 If the broker returns `owner_offline`, ask the user to run `narrowkey approve` in a terminal, then try again.
 If it returns `login_required`, ask the user to run `narrowkey login`.
 
+## Plan one task per goal
+
+The user approves each task in person, so every new task interrupts them. Grants inside an approved task often need no approval.
+
+- Before `create_task`, list every AWS step the goal needs and put all of their permissions in one task.
+- Reuse the task for each step: call `get_task` and `list_grants`, then `request_access` with its `task_id`.
+- Do not create a task per command or per step.
+- If you do not know the names yet, such as buckets or folders, ask for a short task that only lists them.
+  Then propose one task for the real work. Two tasks is the most for a goal.
+- Propose a new task only when the goal changes or the approved scope cannot cover a step.
+  Then include all remaining steps in it.
+- Write the goal as the user's request in concrete terms. Name the bucket, table, or resource and what you will do.
+
 1. Send the user's goal and a finite scope to `create_task`.
    Use a named set or statements with one IAM action, endpoint region and resource list each.
    Use `["*"]` as the resource list for an action without resource ARNs, such as `s3:ListAllMyBuckets`.

@@ -70,6 +70,8 @@ def execute(grant_id, command):
 
 TASK = (
     "Propose an AWS task before requesting access. The user approves it in this conversation. "
+    "Propose one task for the whole goal with the permissions for every step, then reuse its "
+    "task_id for each request_access. Do not propose a task per step. "
     'Example: {"goal": "Count the S3 buckets", "scope": {"statements": '
     '[{"actions": ["s3:ListAllMyBuckets"], "region": "eu-west-1", "resources": ["*"]}]}}. '
     "Use one IAM action per statement with its region and the exact resource ARNs. "
