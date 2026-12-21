@@ -158,20 +158,24 @@ def iam(scopes: tuple[Scope, ...], *, parent: bool = False) -> str:
         key = t.path + ("*" if t.kind == "prefix" else "")
         effect = "Deny" if isinstance(scope, Rule) and scope.decision == "deny" else "Allow"
         if "read" in scope.actions:
-            statements.append(dict(Effect=effect, Action="s3:GetObject", Resource=f"{arn}/{key}"))
+            statements.append(
+                {"Effect": effect, "Action": "s3:GetObject", "Resource": f"{arn}/{key}"}
+            )
         if "list" in scope.actions:
             statements.append(
-                dict(
-                    Effect=effect,
-                    Action="s3:ListBucket",
-                    Resource=arn,
-                    Condition={"StringLike": {"s3:prefix": key}},
-                )
+                {
+                    "Effect": effect,
+                    "Action": "s3:ListBucket",
+                    "Resource": arn,
+                    "Condition": {"StringLike": {"s3:prefix": key}},
+                }
             )
     if not statements:
         raise Denied
     if parent:
-        statements.append(dict(Effect="Allow", Action="sts:GetScopedCredentials", Resource="*"))
+        statements.append(
+            {"Effect": "Allow", "Action": "sts:GetScopedCredentials", "Resource": "*"}
+        )
     doc = json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
     if len(doc) > 2048:
         raise Denied

@@ -20,7 +20,9 @@ def test_private_relay(rig, monkeypatch):
     clients = []
 
     def client(service, region, session):
-        assert service == "s3" and region == broker.region and session.layers == 3
+        assert service == "s3"
+        assert region == broker.region
+        assert session.layers == 3
         clients.append(session)
         return s3
 

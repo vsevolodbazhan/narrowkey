@@ -15,7 +15,19 @@ NARROWKEY_TEST_IMAGE=python:3.12-slim-bookworm uv run pytest tests/test_server.p
 uv run ruff check
 uv run ruff format --check
 uv run ty check
+uv run bandit -c pyproject.toml -r src tests
 ```
+
+## Commit checks
+
+Install the Git hook once per clone and run the same checks as CI with these commands.
+
+```sh
+uv run --locked pre-commit install --allow-missing-config
+uv run --locked pre-commit run --all-files --show-diff-on-failure
+```
+
+The hook runs Ruff lint and formatting checks, ty, Bandit and pytest without rewriting files. When `pyproject.toml` or `uv.lock` is staged, it also runs `uv audit --locked`, which needs network access to the OSV vulnerability database. CI runs all six checks on pull requests and pushes to `main`.
 
 ## Configure a trusted host
 

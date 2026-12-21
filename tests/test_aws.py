@@ -38,8 +38,10 @@ def test_local_helper_uses_only_the_independent_allowlist(rig, monkeypatch):
     assert json.loads(task_policy(rig.task, rig.policy))["Statement"] == statements
     rig.response(1, 900, document)
     scoped = login.login(local)
-    assert scoped.layers == 1 and scoped.key != rig.root.key
-    assert rig.root.secret not in repr(scoped) and rig.root.token not in repr(scoped)
+    assert scoped.layers == 1
+    assert scoped.key != rig.root.key
+    assert rig.root.secret not in repr(scoped)
+    assert rig.root.token not in repr(scoped)
     profile.assert_called_once_with(profile_name=local.profile)
     provider._expiry_time = None
     with pytest.raises(Denied):

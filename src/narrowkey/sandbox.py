@@ -1,7 +1,7 @@
 """Run a trusted, credential-free image with just a private MCP pipe pair."""
 
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 
 from narrowkey.policy import Denied
@@ -32,15 +32,18 @@ def run_agent(image: str, command: list[str], serve: list[str]) -> int:
         "AWS_EC2_METADATA_DISABLED=true",
         *command,
     ]
-    # No shell, shared paths, terminal, Docker socket or inherited environment inside.
-    with subprocess.Popen(  # noqa: S603
+    # The command follows the validated image name and runs only inside Docker.
+    with subprocess.Popen(  # noqa: S603  # nosec B603
         args,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as agent:
         try:
-            with subprocess.Popen(serve, stdin=agent.stdout, stdout=agent.stdin) as broker:  # noqa: S603
+            # The trusted CLI constructs the broker argv before the agent starts.
+            with subprocess.Popen(  # noqa: S603  # nosec B603
+                serve, stdin=agent.stdout, stdout=agent.stdin
+            ) as broker:
                 if not (agent.stdin and agent.stdout and agent.stderr):
                     raise Denied
                 agent.stdin.close()

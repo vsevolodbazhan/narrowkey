@@ -1,6 +1,6 @@
 """Run in a separate trusted process. Only stage-one credentials cross stdout."""
 
-import subprocess
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
@@ -31,7 +31,8 @@ def login(policy: LocalPolicy) -> Session:
 
 
 def restricted_login(path: Path, expected: LocalPolicy) -> Session:
-    result = subprocess.run(  # noqa: S603
+    # Fixed interpreter and helper module. The policy path is a positional argument.
+    result = subprocess.run(  # noqa: S603  # nosec B603
         [sys.executable, "-I", "-m", "narrowkey.login", str(path)],
         check=True,
         capture_output=True,

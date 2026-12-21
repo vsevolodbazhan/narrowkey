@@ -26,7 +26,8 @@ def test_discovery_and_independent_decisions(rig):
     broker.reviewer = judge
     with pytest.raises(Denied):
         broker.issue(request("external/logs/"))
-    assert not seen and not rig.history()
+    assert not seen
+    assert not rig.history()
     rig.parents()
     for i, req in enumerate([request(), request(MANIFEST), request(RUN, "list")], 1):
         rig.grant(req, i)
@@ -189,7 +190,8 @@ def test_refresh(rig, elapsed):
     assert broker.issue(request(MANIFEST)).left(rig.at) == 300
     with pytest.raises(Denied):
         broker.issue(request(MANIFEST))
-    assert len(rig.history()) == 2 and broker.task.deadline == rig.task.deadline
+    assert len(rig.history()) == 2
+    assert broker.task.deadline == rig.task.deadline
 
 
 @pytest.mark.parametrize("reason", ["error", "short", "identity", "closed", "expired"])
