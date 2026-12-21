@@ -51,4 +51,7 @@ error-on-warning = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers"]
-markers = ["aws: live tests against a real AWS account, skipped unless configured"]
+markers = [
+    "aws: live tests against a real AWS account, skipped unless configured",
+    "review: live reviewer tests through OpenRouter, skipped unless configured",
+]
