@@ -78,7 +78,7 @@ Create `~/.narrowkey/policy.json` with your profile, region and paths.
 The local helper independently reads the versioned `local` allowlist. It returns only first-stage credentials. The broker reloads the policy for every grant. Replace the file atomically when updating it. Overlapping rules use the strictest decision, in order of `deny`, `ask`, `review`, `allow`. Listings also respect read restrictions on exposed keys.
 
 - `ask` requires a one-use confirmation on the host's controlling terminal. No terminal means no approval.
-- `review` requires a top-level `reviewer_model` and host `OPENAI_API_KEY`. The independent OpenAI reviewer receives the instruction, request, evidence, generated policy and prior attempts. Use this mode only if that information may be sent to the configured model. It may escalate to `ask`.
+- `review` requires a top-level `reviewer_model`, an [OpenRouter](https://openrouter.ai/models) model ID such as `vendor/model`, and host `OPENROUTER_API_KEY`. The independent reviewer receives the instruction, request, evidence, generated policy and prior attempts. Narrowkey asks OpenRouter to route only to providers that support structured output and do not collect request data. Use this mode only if that information may be sent to OpenRouter and the selected provider. It may escalate to `ask`.
 
 ## Register and run
 
