@@ -119,7 +119,8 @@ def test_first_run_transcript(broker, monkeypatch, tmp_path):
         "Apply? [Y/n]",
         "✓ Narrowkey starts when you sign in",
         "✓ Codex connected",
-        "Add this MCP server in T3 Code settings:",
+        "! Add this MCP server in T3 Code settings:",
+        "      ",
         "mcp --client t3-code",
         "Setup complete",
         "You approve in the conversation.",
@@ -846,3 +847,42 @@ def test_doctor_in_terminal(broker, monkeypatch, tmp_path):
         assert text in out
     assert "{" not in out
     assert "deleted" not in out
+
+
+def test_preview_lists_every_selected_agent(broker, monkeypatch, tmp_path):
+    keys(monkeypatch, ENTER, ENTER)
+    assert run("--no-agents")[0].exit_code == 0
+    integrations.install("codex", integrations.plan("codex"))
+    broker.put("clients", ["codex"])
+    monkeypatch.setattr(integrations, "installed", lambda n: n in ("codex", "gemini"))
+    keys(monkeypatch, ENTER)  # accept the picker: Codex and the new Gemini CLI
+    result, out = run(input="\n")
+    assert result.exit_code == 0, out
+    assert "  Codex             ~/.codex/config.toml\n" in out
+    assert "  Gemini CLI        ~/.gemini/settings.json, ~/.gemini/skills/narrowkey/SKILL.md" in out
+
+
+def test_form_has_no_fields_and_accept_approves():
+    from types import SimpleNamespace
+
+    from mcp import types
+
+    from narrowkey.local import inline
+
+    msg = {
+        "operation": "task",
+        "principal": WHO,
+        "task": {
+            "goal": "g",
+            "deadline": "2026-12-21T14:30:00+00:00",
+            "destination": "process",
+            "scope": {"statements": []},
+        },
+    }
+    _, schema, label = inline.form(msg)
+    assert schema == {"type": "object", "properties": {}}
+    assert inline.approved(types.ElicitResult(action="accept", content={}), label)
+    assert inline.approved(types.ElicitResult(action="accept"), label)
+    for action in ("decline", "cancel"):
+        assert not inline.approved(types.ElicitResult(action=action), label)
+    assert not inline.approved(SimpleNamespace(action="accept"), label)

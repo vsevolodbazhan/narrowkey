@@ -332,11 +332,17 @@ def agents(current, agent=None, extra=()):
             selected.remove(name)
     plans = {n: c for n, c in plans.items() if c}
     if plans:
+        # List every selected agent with its config, not only the ones that change.
         typer.echo()
-        width = max(18, *(len(integrations.label(n)) + 2 for n in plans))
-        for name, changes in plans.items():
-            files = ", ".join(integrations.short(p) for p in changes)
-            ui.row(integrations.label(name), files, width)
+        width = max(18, *(len(integrations.label(n)) + 2 for n in selected))
+        for name in selected:
+            if name in MANUAL:
+                where = f"{LABELS[name]} settings, by hand"
+            elif name in plans:
+                where = ", ".join(integrations.short(p) for p in plans[name])
+            else:
+                where = integrations.short(integrations.paths(name)[0])
+            ui.row(integrations.label(name), where, width)
         if not ui.confirm("Apply?", default=True):
             return current, {}
     for name, changes in plans.items():
@@ -367,8 +373,8 @@ def connected(selected, plans):
         ui.done(f"{integrations.label(name)} connected")
     for name in selected:
         if name in MANUAL:
-            ui.row(LABELS[name], f"Add this MCP server in {LABELS[name]} settings:")
-            ui.row("", integrations.manual_command(name))
+            ui.warn(f"Add this MCP server in {LABELS[name]} settings:")
+            typer.echo(f"      {integrations.manual_command(name)}")
     if plans:
         try:
             integrations.check()
