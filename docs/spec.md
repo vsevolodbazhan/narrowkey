@@ -48,7 +48,7 @@ Match bucket B exactly and preserve literal keys. Reject empty paths, root, [IAM
 
 Issue nothing on [STS limits](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_getscopedcredentials.html) including a fourth policy layer, policies over 2,048 characters or packed-token overflow. Never fall back to parent credentials.
 
-Sandbox the agent without inherited credentials, profiles, SSO caches, web identity tokens, metadata endpoints or policy access.
+Sandbox the agent without inherited credentials, profiles, SSO caches, web identity tokens, metadata endpoints or policy access. By default the sandbox has no network. An AI agent may reach only explicitly allowed model API hosts, through an HTTPS proxy that refuses every other host and every private, loopback, link-local or metadata address.
 
 ## Audit and emergency revocation
 

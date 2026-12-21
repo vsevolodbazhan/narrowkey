@@ -143,3 +143,57 @@ print('isolated',file=sys.stderr)
     )
     assert result.exit_code == 0, (result.output, result.exception)
     assert "isolated" in result.output
+
+
+def test_docker_egress_allowlist(rig, tmp_path, monkeypatch):
+    image = os.getenv("NARROWKEY_TEST_IMAGE")
+    if not image:
+        pytest.skip("set NARROWKEY_TEST_IMAGE to a local Python image with network access")
+    runner = register(rig, tmp_path)
+    monkeypatch.setenv("NARROWKEY_PROBE_VALUE", "passed")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", rig.root.secret)
+    probe = """
+import os, socket, sys
+from urllib.parse import urlsplit
+assert os.environ['NARROWKEY_PROBE_VALUE']=='passed'
+assert [k for k in os.environ if k.startswith('AWS_')]==['AWS_EC2_METADATA_DISABLED']
+proxy=urlsplit(os.environ['HTTPS_PROXY'])
+def tunnel(authority):
+    s=socket.create_connection((proxy.hostname, proxy.port), timeout=20)
+    s.sendall(('CONNECT %s HTTP/1.1\\r\\n\\r\\n' % authority).encode())
+    status=s.recv(200).split(b'\\r\\n')[0]
+    s.close()
+    return status
+assert tunnel('example.com:443')==b'HTTP/1.1 200 Connection established', tunnel('example.com:443')
+for refused in ('example.org:443','example.com:80','169.254.169.254:443'):
+    assert tunnel(refused)==b'HTTP/1.1 403 Forbidden', refused
+for address in (('1.1.1.1',443),('example.com',443)):
+    try:
+        socket.create_connection(address, timeout=5).close()
+    except OSError:
+        pass
+    else:
+        raise AssertionError(address)
+print('egress limited',file=sys.stderr)
+"""
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "run",
+            "reader",
+            image,
+            "--home",
+            str(tmp_path),
+            "--allow-host",
+            "example.com",
+            "--pass-env",
+            "NARROWKEY_PROBE_VALUE",
+            "--",
+            "python",
+            "-c",
+            probe,
+        ],
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "egress limited" in result.output

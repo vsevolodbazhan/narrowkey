@@ -107,6 +107,15 @@ uv run narrowkey run investigate-42 reader my-local-image -- /app/mcp-client
 
 Supply a trusted local image containing `/usr/bin/env` and a client that speaks newline-delimited MCP JSON-RPC on stdout and reads responses from stdin. Keep credentials, policies and caches out of the image. The container has no network or host mounts, runs as UID 65534 with a read-only root and uses a temporary home. Send diagnostics to stderr. The launcher escapes and labels them on the host.
 
+An AI agent needs to reach its model API. Allow exactly those hosts and pass the agent's API key by name.
+
+```sh
+uv run narrowkey run investigate-42 reader my-agent-image \
+  --allow-host openrouter.ai --pass-env OPENROUTER_API_KEY -- /app/agent
+```
+
+The container then joins an internal Docker network with no route out. Its only exit is a proxy container, which tunnels HTTPS (`CONNECT` to port 443) to the allowed hosts and refuses everything else, including any host that resolves to a private, loopback, link-local or metadata address. The agent finds the proxy in `HTTPS_PROXY`. The proxy runs `python3` from the agent image, or from `--proxy-image`. `--pass-env` copies a variable from the host environment without putting its value on a command line, and refuses AWS, proxy, `HOME` and `PATH` variables. Whatever the agent sends to an allowed host leaves the sandbox, so allow only the model API.
+
 For an existing isolated harness, start `uv run narrowkey serve investigate-42 reader` on the trusted host. Possession of the private stdio channel authenticates the agent. Never let the agent launch the server, choose the CLI arguments or share the pipe with another task.
 
 After MCP initialization, call `request_access` with these tool arguments.

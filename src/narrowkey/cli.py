@@ -75,7 +75,24 @@ def serve(task_id: str, agent: str, home: Home = DEFAULT) -> None:
 
 
 @app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
-def run(ctx: typer.Context, task_id: str, agent: str, image: str, home: Home = DEFAULT) -> None:
+def run(
+    ctx: typer.Context,
+    task_id: str,
+    agent: str,
+    image: str,
+    home: Home = DEFAULT,
+    allow_host: Annotated[
+        list[str] | None,
+        typer.Option(help="Host the agent may reach over HTTPS through the proxy. Repeatable."),
+    ] = None,
+    pass_env: Annotated[
+        list[str] | None,
+        typer.Option(help="Host environment variable to pass into the sandbox. Repeatable."),
+    ] = None,
+    proxy_image: Annotated[
+        str | None, typer.Option(help="Local image with python3 for the proxy. Defaults to IMAGE.")
+    ] = None,
+) -> None:
     """Run an isolated MCP client. Supply IMAGE -- COMMAND [ARGS...]."""
     store = Store(home)
     task, _ = store.task(task_id)
@@ -94,4 +111,6 @@ def run(ctx: typer.Context, task_id: str, agent: str, image: str, home: Home = D
         "--home",
         str(home),
     ]
-    raise typer.Exit(run_agent(image, ctx.args, serve_args))
+    raise typer.Exit(
+        run_agent(image, ctx.args, serve_args, allow_host or (), pass_env or (), proxy_image)
+    )
