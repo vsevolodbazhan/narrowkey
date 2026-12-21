@@ -1,20 +1,110 @@
 # Narrowkey
 
-Task-scoped, short-lived AWS credentials for AI agents.
+Narrowkey gives an agent up to five minutes of read or list access to one S3 object or prefix. The trusted host narrows the user's temporary session through three regional [STS GetScopedCredentials](https://docs.aws.amazon.com/STS/latest/APIReference/API_GetScopedCredentials.html) calls. Only the final session can serve an agent request.
 
-An agent asks for access to a specific S3 object or prefix for the task it is working on. Narrowkey checks the request against your policy and, optionally, an independent reviewer model, then issues credentials narrowed from your own AWS session with [STS GetScopedCredentials](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_getscopedcredentials.html). The credentials expire within minutes and never exceed what the task needs.
+**Experimental.** The [MVP spec](docs/spec.md) defers real AWS enforcement, expiry and revocation tests to an isolated CI account. Do not use this to protect production data.
 
-Early design stage. Nothing works yet. See the [spec](docs/spec.md).
+## Try it offline
 
-## Development
-
-Requires [uv](https://docs.astral.sh/uv/).
+Use a POSIX host with [uv](https://docs.astral.sh/uv/). The tests use botocore Stubber and fake review and CloudTrail responses. The optional Docker test uses an already installed Python image, runs an MCP handshake and checks isolation without AWS credentials.
 
 ```sh
-uv sync
+uv sync --locked
 uv run pytest
+NARROWKEY_TEST_IMAGE=python:3.12-slim-bookworm uv run pytest tests/test_server.py
 uv run ruff check
+uv run ruff format --check
 uv run ty check
 ```
 
-Tests run against mocks and need no AWS account. Tests against real AWS will run in CI later.
+## Configure a trusted host
+
+Use one private local directory per broker, by default `~/.narrowkey` (override with `--home`). Keep its policy, SQLite database and lock files together. Only the trusted harness may run the CLI, select a task and agent, or edit these files. The broker uses local file locks across processes.
+
+Configure a named AWS profile with refreshable temporary credentials and a known expiration. It needs permission to scope credentials and to perform the allowed S3 actions. Use SSE-S3 buckets in the selected commercial AWS region. Configure a separate read-only profile for `cloudtrail:LookupEvents`.
+
+Enable CloudTrail STS management events and S3 object read data events for all relevant paths first. The two event flags are required operator attestations. Narrowkey does not inspect your trail selectors. After verifying logging, create `~/.narrowkey/policy.json` with your own profiles, region and paths.
+
+```json
+{
+  "version": "1",
+  "sts_management_events": true,
+  "s3_data_events": true,
+  "trail_profile": "trail-reader",
+  "local": {
+    "version": "1",
+    "profile": "investigator",
+    "region": "eu-north-1",
+    "seconds": 900,
+    "scopes": [{
+      "target": {"bucket": "company-data", "kind": "prefix", "path": "events/"},
+      "actions": ["read", "list"]
+    }]
+  },
+  "rules": [{
+    "target": {"bucket": "company-data", "kind": "prefix", "path": "events/"},
+    "actions": ["read", "list"],
+    "decision": "ask"
+  }]
+}
+```
+
+The local helper independently reads the versioned `local` allowlist. It returns only first-stage credentials. The broker reloads the policy for every grant. Replace the file atomically when updating it. Overlapping rules use the strictest decision, in order of `deny`, `ask`, `review`, `allow`. Listings also respect read restrictions on exposed keys.
+
+- `ask` requires a one-use confirmation on the host's controlling terminal. No terminal means no approval.
+- `review` requires a top-level `reviewer_model` and host `OPENAI_API_KEY`. The independent OpenAI reviewer receives the instruction, request, evidence, generated policy and prior attempts. Use this mode only if that information may be sent to the configured model. It may escalate to `ask`.
+
+## Register and run
+
+Save a trusted `task.json`. Replace `user` with the exact calling session ARN and choose a short, fixed deadline with an explicit time zone. Task IDs cannot be reused. Both limits are optional and count expired grants too.
+
+```json
+{
+  "id": "investigate-42",
+  "user": "arn:aws:sts::123456789012:assumed-role/Example/user",
+  "agent": "reader",
+  "instruction": "Find the missing files in run 42.",
+  "deadline": "2030-01-01T12:00:00Z",
+  "max_grants": 3,
+  "max_targets": 2,
+  "scopes": [{
+    "target": {"bucket": "company-data", "kind": "prefix", "path": "events/"},
+    "actions": ["read", "list"]
+  }]
+}
+```
+
+```sh
+uv run narrowkey register task.json
+uv run narrowkey run investigate-42 reader my-local-image -- /app/mcp-client
+```
+
+Supply a trusted local image containing `/usr/bin/env` and a client that speaks newline-delimited MCP JSON-RPC on stdout and reads responses from stdin. Keep credentials, policies and caches out of the image. The container has no network or host mounts, runs as UID 65534 with a read-only root and uses a temporary home. Send diagnostics to stderr. The launcher escapes and labels them on the host.
+
+For an existing isolated harness, start `uv run narrowkey serve investigate-42 reader` on the trusted host. Possession of the private stdio channel authenticates the agent. Never let the agent launch the server, choose the CLI arguments or share the pipe with another task.
+
+After MCP initialization, call `request_access` with these tool arguments.
+
+```json
+{
+  "request": {
+    "target": {"bucket": "company-data", "kind": "object", "path": "events/run-42/manifest.json"},
+    "actions": ["read"],
+    "seconds": 60,
+    "justification": "Check the expected output files.",
+    "evidence": "The run log names this manifest."
+  }
+}
+```
+
+Use the returned connection-local `handle` with `read_object(handle, key, offset=0)` for up to 1 MiB of base64 data. Request a separate `prefix` grant ending in `/` with action `list` for `list_prefix(handle, prefix, continuation)`. Pass the previous page's `next` value to continue. The host checks each operation and uses the matching stage-three credentials. The agent receives no AWS secrets. A restart loses live handles and retains task limits, history and reservations.
+
+## Audit and close
+
+```sh
+uv run narrowkey audit investigate-42
+uv run narrowkey audit investigate-42 --reconcile
+uv run narrowkey close investigate-42
+```
+
+A timeout triggers a CloudTrail lookup. Use `--reconcile` again after delayed events arrive or after a crash. Pending attempts reserve capacity. Unresolved attempts count as used after expiry. Only confirmed failure releases capacity. Match the issued access key ID in `key` to S3 data events. Closing blocks new grants immediately. Existing grants can survive until expiry. For compromised sessions, follow the [emergency revocation procedure](docs/spec.md#audit-and-emergency-revocation).
