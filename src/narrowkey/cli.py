@@ -283,6 +283,7 @@ REASONS = {
     "login_required": "Your AWS sign-in has expired. Run narrowkey login.",
     "login_in_terminal": "Run narrowkey login in a terminal.",
     "run_setup_first": "Run narrowkey setup first.",
+    "profile_not_found": "That AWS profile is gone. Run narrowkey setup to choose another one.",
     "aws_cli_required": "Install the AWS CLI, then try again.",
     "profile_not_created": "The AWS CLI did not create that profile.",
     "invalid_profile": "Use letters, digits and . _ - for the profile name.",

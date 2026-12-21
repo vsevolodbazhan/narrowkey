@@ -714,3 +714,26 @@ def test_cleared_new_config_is_not_offered_again(broker, monkeypatch, tmp_path):
     assert result.exit_code == 0, out
     assert "Not connected yet" not in out
     assert "What do you want to change?" in out
+
+
+def test_rerun_with_a_deleted_profile_offers_the_picker(broker, monkeypatch):
+    keys(monkeypatch, ENTER, ENTER)
+    assert run("--no-agents")[0].exit_code == 0
+    broker.invalidate(True)
+    original = provider.call
+
+    def call(**payload):
+        if payload.get("profile") == "narrowkey":
+            LOGINS.append(payload)
+            raise Error("profile_not_found")
+        return original(**payload)
+
+    monkeypatch.setattr(provider, "call", call)
+    keys(monkeypatch, DOWN, ENTER)  # choose "work"
+    result, out = run()
+    assert result.exit_code == 0, out
+    assert "! The narrowkey profile is no longer in ~/.aws/config." in out
+    assert "✓ work" in out
+    assert "Setup complete" in out
+    assert "Traceback" not in out
+    assert broker.dispatch("status", {}, AGENT)["profile"] == "work"

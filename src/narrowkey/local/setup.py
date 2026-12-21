@@ -384,9 +384,31 @@ def first_run(agent, skip, registered):
     finish(selected)
 
 
+def change_profile(info, policy):
+    profile, region = choose_profile()
+    if custody.moved() and profile != info["profile"]:
+        name = custody.restore()
+        ui.done(f"Put {literal(name)} back in ~/.aws/config")
+    new = sign_in(profile, region)
+    summary(new, region)
+    offer_move(profile, region)
+    if new["Account"] != policy.get("account") or region != policy.get("sts_region"):
+        decisions(new["Account"], region)
+
+
 def rerun(info, policy, agent, skip, shown):
     home = info["home"]
-    who = sign_in(info["profile"], home, info.get("private", False))
+    try:
+        who = sign_in(info["profile"], home, info.get("private", False))
+    except Error as exc:
+        if str(exc) != "profile_not_found":
+            raise
+        # The saved profile is gone from ~/.aws/config: choose another one instead of failing.
+        typer.echo()
+        ui.warn(f"The {literal(info['profile'])} profile is no longer in ~/.aws/config.")
+        change_profile(info, policy)
+        finish(configured(info.get("clients")))
+        return
     if policy.get("reviewer") and not info.get("reviewer_key"):
         owner("policy_apply", candidate=dumps(policy), key=wizard.reviewer_key())
     clients = info.get("clients") or []
@@ -411,15 +433,7 @@ def rerun(info, policy, agent, skip, shown):
             "What do you want to change?", ["Nothing", "AWS profile", "Decisions", "Agents"]
         )
     if choice == 1:
-        profile, region = choose_profile()
-        if custody.moved() and profile != info["profile"]:
-            name = custody.restore()
-            ui.done(f"Put {literal(name)} back in ~/.aws/config")
-        new = sign_in(profile, region)
-        summary(new, region)
-        offer_move(profile, region)
-        if new["Account"] != policy.get("account") or region != policy.get("sts_region"):
-            decisions(new["Account"], region)
+        change_profile(info, policy)
     elif choice == 2:
         decisions(who["Account"], home)
     elif choice == 3:

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import LoginError, SSOError, TokenRetrievalError
+from botocore.exceptions import LoginError, ProfileNotFound, SSOError, TokenRetrievalError
 
 from narrowkey.aws import Session
 
@@ -93,7 +93,10 @@ def scope(parent, home, doc, seconds, deadline):
 def helper(data):
     home = data["home"]
     require(home in regions() and re.fullmatch(r"[\w.@+=,-]{1,128}", data["profile"]))
-    session = boto3.Session(profile_name=data["profile"])
+    try:
+        session = boto3.Session(profile_name=data["profile"])
+    except ProfileNotFound:
+        raise Error("profile_not_found") from None
     config = session._session.get_scoped_config()
     require(
         ("login_session" in config or "sso_start_url" in config or "sso_session" in config)
