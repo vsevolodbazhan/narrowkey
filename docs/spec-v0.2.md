@@ -959,6 +959,10 @@ Without `prefix`, the level is the bucket root. With `prefix`, the level is that
 Enforce it at each layer. `s3:delimiter` must equal `/`.
 For a folder, `s3:prefix` must equal the prefix. For the bucket root, allow only an absent or empty `s3:prefix`.
 A folder listing covers only the same level. A recursive listing of a parent folder covers it.
+A task statement can add `"subfolders": true`. It then covers one-level listings at its level and in all folders below it.
+Reject `subfolders` in a grant. Each grant names one level, and the IAM conditions stay exact.
+Count the folder listings of one bucket as one resource for `max_resources`.
+Show the reach in the approval, for example "one level at a time, anywhere in the bucket".
 Name the level in the approval, for example "one level at the bucket root".
 
 Do not ask for bucket region or encryption attestations. Bind requests to the approved endpoint region and let AWS check access.

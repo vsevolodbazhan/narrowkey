@@ -143,10 +143,12 @@ class Statement:
     generated: tuple[str, ...] = ()
     # One folder level: AWS accepts only requests with delimiter "/" and exactly this prefix.
     folders: bool = False
+    # Task scopes only: one-level listings at the prefix and in every folder below it.
+    subfolders: bool = False
 
     @classmethod
     def parse(cls, raw, account, *, grant=False):
-        fields(raw, "region actions resources", "prefix delimiter generated_resources")
+        fields(raw, "region actions resources", "prefix delimiter subfolders generated_resources")
         actions = strings(raw["actions"])
         require(len(actions) == 1, detail="use one IAM action per statement")
         action = actions[0]
@@ -179,6 +181,15 @@ class Statement:
         require(
             not folders or (action in LIST and raw["delimiter"] == "/"),
             detail='"delimiter" must be "/" and only list actions such as s3:ListBucket take it',
+        )
+        subfolders = raw.get("subfolders", False)
+        require(
+            type(subfolders) is bool and (folders or not subfolders),
+            detail='"subfolders": true needs "delimiter": "/"',
+        )
+        require(
+            not (grant and subfolders),
+            detail='"subfolders" is only for task scopes; request one level with "prefix"',
         )
         require(
             (("prefix" in raw) or folders) == (action in LIST) and isinstance(prefix, str),
@@ -290,7 +301,7 @@ class Statement:
                         UNSUPPORTED,
                         f'{action} takes the bucket ARN arn:aws:s3:::BUCKET and a "prefix"',
                     )
-        return cls(region, action, targets, prefix, generated, folders)
+        return cls(region, action, targets, prefix, generated, folders, subfolders)
 
     @property
     def targets(self):
@@ -304,6 +315,8 @@ class Statement:
             obj["prefix"] = self.prefix
         if self.folders:
             obj["delimiter"] = "/"
+        if self.subfolders:
+            obj["subfolders"] = True
         if self.generated:
             obj["generated_resources"] = list(self.generated)
         return obj
@@ -317,8 +330,16 @@ class Statement:
             return False
         if self.prefix and not other.prefix.startswith(self.prefix):
             return False
-        # A one-level listing covers only the same level, never a recursive listing.
-        if self.folders and (not other.folders or other.prefix != self.prefix):
+        # A one-level listing covers only one-level listings: the same level, or any level
+        # below it with subfolders. It never covers a recursive listing.
+        if self.folders and not (
+            other.folders
+            and (
+                other.prefix.startswith(self.prefix)
+                if self.subfolders
+                else other.prefix == self.prefix and not other.subfolders
+            )
+        ):
             return False
         formats = catalog()[1][self.action][1]
         for target in other.resources:

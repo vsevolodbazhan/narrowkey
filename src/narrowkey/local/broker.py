@@ -722,7 +722,10 @@ class Broker:
             )
         if sts:
             targets = {
-                (r, s.prefix) if r != "*" else (s.action, s.region) for s in sts for r in s.targets
+                # One-level listings of a bucket count once, whatever the level.
+                (r, "/" if s.folders else s.prefix) if r != "*" else (s.action, s.region)
+                for s in sts
+                for r in s.targets
             }
             require(
                 task.used < task.max_grants and len(task.targets | targets) <= task.max_resources,

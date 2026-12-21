@@ -20,7 +20,10 @@ The user approves each task in person, so every new task interrupts them. Grants
 - Before `create_task`, list every AWS step the goal needs and put all of their permissions in one task.
 - Reuse the task for each step: call `get_task` and `list_grants`, then `request_access` with its `task_id`.
 - Do not create a task per command or per step.
-- If you do not know the names yet, such as buckets or folders, ask for a short task that only lists them.
+- If you do not know the S3 folders yet, add a statement that lists folders at any depth to the same task:
+  `s3:ListBucket`, the bucket ARN, `"delimiter": "/"` and `"subfolders": true`. Add `prefix` to stay inside a folder.
+  Then request one level per grant as you explore.
+- For other names you cannot know yet, ask for a short task that only lists them.
   Then propose one task for the real work. Two tasks is the most for a goal.
 - Propose a new task only when the goal changes or the approved scope cannot cover a step.
   Then include all remaining steps in it.

@@ -1179,3 +1179,44 @@ class Immediate:
 
     def start(self):
         self.target(*self.args)
+
+
+def test_task_can_allow_one_level_listings_at_any_depth(local):
+    b = ask_each_time(local)
+    anywhere = {**folders(), "subfolders": True}
+    bound = Statement.parse(anywhere, ACCOUNT)
+    assert bound.wire() == anywhere
+    for prefix in ("", "events/", "events/2026-12-21/"):
+        assert bound.covers(Statement.parse(folders(prefix), ACCOUNT, grant=True))
+    recursive = {**folders("events/"), "prefix": "events/"}
+    del recursive["delimiter"]
+    assert not bound.covers(Statement.parse(recursive, ACCOUNT))
+    under = Statement.parse({**folders("events/"), "subfolders": True}, ACCOUNT)
+    assert not under.covers(Statement.parse(folders(), ACCOUNT))
+    assert not Statement.parse(folders(), ACCOUNT).covers(bound)
+    with pytest.raises(Error, match="invalid_request") as caught:
+        Statement.parse(anywhere, ACCOUNT, grant=True)
+    assert "only for task scopes" in str(caught.value.detail)
+    for bad in ({**anywhere, "subfolders": 1}, {**recursive, "subfolders": True}):
+        with pytest.raises(Error):
+            Statement.parse(bad, ACCOUNT)
+    assert (
+        "anywhere in the bucket"
+        in describe(
+            {
+                "operation": "task",
+                "task": {
+                    "goal": "g",
+                    "deadline": "2026-12-21T14:30:00+00:00",
+                    "scope": {"statements": [anywhere]},
+                },
+            }
+        ).body
+    )
+    assert b.dispatch("create_task", {"goal": "Explore", "scope": {"statements": [anywhere]}}, PEER)
+    tid = respond(b)["result"]["task_id"]
+    base = {"task_id": tid, "seconds": 60, "justification": "j", "evidence": "e", "region": HOME}
+    for prefix in ("", "events/", "events/a/", "events/b/", "logs/", "logs/x/"):
+        b.dispatch("request_access", {**base, **folders(prefix)}, PEER)
+        assert respond(b)["status"] == "accepted"
+    assert b.tasks[tid].targets == {(BUCKET, "/")}

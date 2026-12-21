@@ -62,7 +62,10 @@ def access(st):
     targets = [*st.get("resources", []), *st.get("generated_resources", [])]
     shown = [("all resources" if arn == "*" else literal(arn)) for arn in targets or ["*"]]
     text = f"{literal(st['actions'][0])}, {', '.join(shown)}, {literal(st['region'])}"
-    if st.get("delimiter"):
+    if st.get("delimiter") and st.get("subfolders"):
+        where = literal(st["prefix"]) if st.get("prefix") else "the bucket"
+        text += f", one level at a time, anywhere in {where}"
+    elif st.get("delimiter"):
         where = f"in {literal(st['prefix'])}" if st.get("prefix") else "at the bucket root"
         text += f", one level {where}"
     elif st.get("prefix"):
