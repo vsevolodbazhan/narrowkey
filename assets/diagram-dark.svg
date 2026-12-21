@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 524" width="760" height="524" role="img" aria-label="How Narrowkey brokers temporary S3 access">
+  <defs>
+    <marker id="arrow-primary-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#4DA3FF"/>
+    </marker>
+    <marker id="arrow-accent-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#FF6B35"/>
+    </marker>
+  </defs>
+  <rect x="0.75" y="0.75" width="758.5" height="522.5" rx="12" fill="#121420" stroke="#2A304A" stroke-width="1.5"/>
+  <line x1="80" y1="60" x2="80" y2="464" stroke="#2E3754" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <line x1="230" y1="60" x2="230" y2="464" stroke="#2E3754" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <line x1="380" y1="60" x2="380" y2="464" stroke="#2E3754" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <line x1="530" y1="60" x2="530" y2="464" stroke="#2E3754" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <line x1="680" y1="60" x2="680" y2="464" stroke="#2E3754" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <rect x="22.0" y="22" width="116" height="38" rx="8" fill="#1A1A2E" stroke="#3B4668" stroke-width="1.5"/>
+  <text x="80" y="46.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#F8F9FB">User</text>
+  <rect x="172.0" y="22" width="116" height="38" rx="8" fill="#1A1A2E" stroke="#3B4668" stroke-width="1.5"/>
+  <text x="230" y="46.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#F8F9FB">Agent</text>
+  <rect x="322.0" y="22" width="116" height="38" rx="8" fill="#0066CC" stroke="#3385D6" stroke-width="1.5"/>
+  <text x="380" y="46.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#F8F9FB">Narrowkey</text>
+  <rect x="472.0" y="22" width="116" height="38" rx="8" fill="#1A1A2E" stroke="#3B4668" stroke-width="1.5"/>
+  <text x="530" y="46.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#F8F9FB">AI reviewer</text>
+  <rect x="622.0" y="22" width="116" height="38" rx="8" fill="#1A1A2E" stroke="#3B4668" stroke-width="1.5"/>
+  <text x="680" y="46.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#F8F9FB">AWS</text>
+  <rect x="22.0" y="464" width="116" height="38" rx="8" fill="#1A1A2E" stroke="#3B4668" stroke-width="1.5"/>
+  <text x="80" y="488.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#F8F9FB">User</text>
+  <rect x="172.0" y="464" width="116" height="38" rx="8" fill="#1A1A2E" stroke="#3B4668" stroke-width="1.5"/>
+  <text x="230" y="488.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#F8F9FB">Agent</text>
+  <rect x="322.0" y="464" width="116" height="38" rx="8" fill="#0066CC" stroke="#3385D6" stroke-width="1.5"/>
+  <text x="380" y="488.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#F8F9FB">Narrowkey</text>
+  <rect x="472.0" y="464" width="116" height="38" rx="8" fill="#1A1A2E" stroke="#3B4668" stroke-width="1.5"/>
+  <text x="530" y="488.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#F8F9FB">AI reviewer</text>
+  <rect x="622.0" y="464" width="116" height="38" rx="8" fill="#1A1A2E" stroke="#3B4668" stroke-width="1.5"/>
+  <text x="680" y="488.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#F8F9FB">AWS</text>
+  <line x1="83" y1="100" x2="377" y2="100" stroke="#4DA3FF" stroke-width="1.9" marker-end="url(#arrow-primary-dark)"/>
+  <rect x="160.1" y="77.5" width="139.8" height="18" rx="4" fill="#121420"/>
+  <text x="230.0" y="91" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#F8F9FB">Set task boundary</text>
+  <line x1="233" y1="142" x2="377" y2="142" stroke="#4DA3FF" stroke-width="1.9" marker-end="url(#arrow-primary-dark)"/>
+  <rect x="238.8" y="119.5" width="132.4" height="18" rx="4" fill="#121420"/>
+  <text x="305.0" y="133" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#F8F9FB">Request one file</text>
+  <line x1="383" y1="184" x2="527" y2="184" stroke="#4DA3FF" stroke-width="1.9" marker-end="url(#arrow-primary-dark)"/>
+  <rect x="396.2" y="161.5" width="117.6" height="18" rx="4" fill="#121420"/>
+  <text x="455.0" y="175" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#F8F9FB">Review request</text>
+  <line x1="527" y1="226" x2="383" y2="226" stroke="#4DA3FF" stroke-width="1.9" stroke-dasharray="6 4" marker-end="url(#arrow-primary-dark)"/>
+  <rect x="422.1" y="203.5" width="65.8" height="18" rx="4" fill="#121420"/>
+  <text x="455.0" y="217" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#F8F9FB">Approve</text>
+  <line x1="383" y1="268" x2="677" y2="268" stroke="#4DA3FF" stroke-width="1.9" marker-end="url(#arrow-primary-dark)"/>
+  <rect x="445.3" y="245.5" width="169.4" height="18" rx="4" fill="#121420"/>
+  <text x="530.0" y="259" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#F8F9FB">Get short-lived grant</text>
+  <line x1="677" y1="310" x2="383" y2="310" stroke="#4DA3FF" stroke-width="1.9" stroke-dasharray="6 4" marker-end="url(#arrow-primary-dark)"/>
+  <rect x="456.4" y="287.5" width="147.2" height="18" rx="4" fill="#121420"/>
+  <text x="530.0" y="301" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#F8F9FB">Scoped credentials</text>
+  <line x1="377" y1="352" x2="233" y2="352" stroke="#4DA3FF" stroke-width="1.9" stroke-dasharray="6 4" marker-end="url(#arrow-primary-dark)"/>
+  <rect x="231.4" y="329.5" width="147.2" height="18" rx="4" fill="#121420"/>
+  <text x="305.0" y="343" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#F8F9FB">Return credentials</text>
+  <line x1="233" y1="394" x2="677" y2="394" stroke="#FF6B35" stroke-width="1.9" marker-end="url(#arrow-accent-dark)"/>
+  <rect x="385.1" y="371.5" width="139.8" height="18" rx="4" fill="#121420"/>
+  <text x="455.0" y="385" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#F8F9FB">Read file from S3</text>
+  <line x1="677" y1="436" x2="233" y2="436" stroke="#FF6B35" stroke-width="1.9" stroke-dasharray="6 4" marker-end="url(#arrow-accent-dark)"/>
+  <rect x="399.9" y="413.5" width="110.2" height="18" rx="4" fill="#121420"/>
+  <text x="455.0" y="427" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#F8F9FB">File contents</text>
+</svg>

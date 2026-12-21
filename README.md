@@ -42,24 +42,13 @@ With Narrowkey, you set a boundary—read and list under `events/`, `events/secr
 4. Next, the agent asks to list `events/run-42/` to spot the missing files. If a prompt injection or bad guess makes it ask for `events/secret/` or the whole bucket, Narrowkey blocks it immediately—and AWS itself enforces that no grant can read outside its path, write, or delete.
 5. Every attempt and refusal is logged locally. When the investigation finishes, you close the task to stop any further access.
 
-```mermaid
-sequenceDiagram
-    participant User
-    participant Agent
-    participant Narrowkey
-    participant Reviewer as AI reviewer
-    participant AWS
-
-    User->>Narrowkey: Set task boundary
-    Agent->>Narrowkey: Request one file
-    Narrowkey->>Reviewer: Review request
-    Reviewer-->>Narrowkey: Approve
-    Narrowkey->>AWS: Get short-lived grant
-    AWS-->>Narrowkey: Scoped credentials
-    Narrowkey-->>Agent: Return credentials
-    Agent->>AWS: Read file from S3
-    AWS-->>Agent: File contents
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/diagram-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/diagram-light.svg">
+    <img alt="How Narrowkey brokers temporary S3 access" src="assets/diagram-light.svg">
+  </picture>
+</p>
 
 For full configuration files and CLI commands, see [Setup and usage](docs/usage.md).
 
