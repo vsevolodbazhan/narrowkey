@@ -30,7 +30,7 @@ narrowkey setup
 ```
 
 Select an AWS profile. Sign in through the browser if the profile needs it.
-Select how to approve requests and which agent hosts to connect.
+Select how to approve requests and which agent hosts to connect. Approve requests inside the agent conversation.
 The user can start with manual approval, without an OpenRouter account, a policy file, or Docker.
 
 For example, ask an agent with shell access to investigate missing records in batch 42.
@@ -92,7 +92,7 @@ Setup must report such paths. Do not claim host protection from a clean diagnost
 In Development, the running broker enforces its checks on requests it receives.
 An injected instruction can persuade an agent to use the selected profile directly. That request bypasses all Narrowkey checks.
 Use host sandbox controls where available to block direct access to AWS profiles, login caches, and other credentials.
-Keep owner state, recovery material, and the setup and approval interfaces outside the agent sandbox.
+Keep owner state and the setup and approval interfaces outside the agent sandbox.
 If the host cannot block those paths, treat the agent as capable of all actions that the profile allows.
 
 For early tests, consider a separate AWS account.
@@ -162,20 +162,37 @@ Only the lock holder can recover a stale socket, change the journal, or accept c
 Do not exit on idle or tie service lifetime to an MCP adapter. A supervisor restarts the broker after a crash.
 In foreground mode the owner restarts it manually. Neither path signs in or restores live tasks automatically.
 
-At service start, load the enrolled owner settings before accepting requests.
-On upgrade, keep the recovery verifier and saved policy. Move former desktop enrolments to terminal recovery.
-Start with no paired clients. Do not open an operating system window or promote a discovered client to owner.
-The owner can reconnect from another terminal with `narrowkey approve` and the [recovery procedure](#owner-recovery).
-Do not start another broker, rerun setup, or silently switch approval channels.
+At service start, load the saved policy, profile, and connected clients before accepting requests.
+If the saved profile has a valid AWS session, sign in again without a browser. The account, ARN, and user ID must match the saved values.
+Otherwise stay signed out. Requests return `login_required` until the user runs `narrowkey login`.
+Do not open an operating system window or restore tasks after a restart. Do not start a second broker.
 
 ## Setup and maintenance
 
 ```text
+$ narrowkey setup
+
 Narrowkey setup
+
+AWS profile
+  > narrowkey
+    narrowkey-mgmt
+    Sign in to another account
+
+Region
+  > us-east-1
+    eu-west-1
+    Other
+
+Opening the browser to sign in to narrowkey…
+✓ Signed in
 
 AWS account       123456789012
 Role              Investigator
+Region            eu-west-1
 Local protection  Development
+
+Apps running as you can still use this profile directly.
 
 How should Narrowkey decide requests?
   > Ask me each time
@@ -183,36 +200,67 @@ How should Narrowkey decide requests?
     Configure custom rules
 
 Agent integrations
-  [x] T3 Code (manual)
-  [ ] Claude Desktop (manual)
-  [ ] OpenCode
-  [ ] Claude Code
-  [ ] Codex
+  [x] Codex
+  [x] Claude Code
   [ ] Gemini CLI
-  [ ] Other MCP client
+  [ ] OpenCode
+  [ ] T3 Code (manual)
+  [ ] Claude Desktop (manual)
+
+Codex        ~/.codex/config.toml, ~/.agents/skills/narrowkey
+Claude Code  ~/.claude.json, ~/.claude/skills/narrowkey
+Apply? [Y/n]
+
+✓ Narrowkey starts when you sign in
+✓ Codex connected
+✓ Claude Code connected
+
+Setup complete
+Ask an agent to do something on AWS. You approve in the conversation.
 ```
 
-1. Check platform support and broker version. Explain any missing protection before sign-in.
-2. Check for accessible AWS environment variables, profiles, login caches, and other credential sources. Report names without values.
-3. Explain that other credentials can bypass Narrowkey. Do not delete, import, or rewrite them silently.
-4. Start the local service, check its identity, and register the [owner interface](#approval-channels).
-   Save the [owner recovery code](#owner-recovery) before enabling client requests.
-   Select the STS home region before sign-in. Display the account and role from AWS.
-   Show the [external trust warning](#external-trust) with that identity. Recommend a profile with only the permissions the task needs.
-5. Propose the default decision and resource limits. Use the [policy approval flow](#policy-and-iam) even for the initial policy.
-   Choose allowed endpoint regions. Show global services separately. Ask which actions or resources need owner approval, including sensitive reads.
-   Start with manual approval. Offer rules for routine work across services. Do not ask the user to enable services individually.
-   Preview which requests can proceed without a prompt. Collect reviewer keys only through the owner interface in review mode.
-6. Detect hosts and standalone agents. Preview each change, ask which targets to update, and keep unrelated settings.
+1. Run setup in one interactive terminal. Reject piped input. Do not ask for a recovery code or a second terminal.
+2. Register the per-user service without a question and wait until it answers.
+   If an earlier version of the service runs, ask before a restart. A restart ends active tasks.
+3. List AWS profiles that use browser login or IAM Identity Center. Ask for a region only if the profile has none.
+4. Sign in through the [login helper](#development-login). Open the browser only if the profile session has expired.
+   Show the account and role from AWS and the protection level. Show the same-user warning on one line.
+5. Ask for the decision mode. Manual approval needs no more input.
+   AI review states which data goes to OpenRouter, then asks for a model ID and a key. Custom rules ask for a policy file.
+   Allow requests only in the home region. A rerun or a policy file can add regions.
+6. Detect agent hosts and select the installed hosts. List the files to change and ask one time. Keep unrelated settings.
+   Record each selected agent as a [connected client](#approval-channels). For a manual host, show the command to add.
 7. Test a connection, list the tools, and check a denied sample request without calling AWS. Report failures per target.
 
-Rerun `narrowkey setup` safely. Add one target with `--agents codex` or skip integrations with `--no-agents`.
+Show each answer in the transcript after the user selects it. Show technical details only in `narrowkey doctor` or on errors.
+Show a short sentence for each error, not a stack trace. Keep JSON output for programmatic commands.
+
+```text
+$ narrowkey setup
+
+Narrowkey setup
+
+AWS account       123456789012
+Role              Investigator
+Region            eu-west-1
+Decisions         Ask me each time
+Agents            Codex, Claude Code
+
+Restart Narrowkey to use the new version? Active tasks end. [Y/n]
+✓ Narrowkey restarted
+
+What do you want to change?
+  > Nothing
+    AWS profile
+    Decisions
+    Agents
+```
+
+Rerun `narrowkey setup` safely. Ask about a restart only after an upgrade. Add one target with `--agents codex` or skip integrations with `--no-agents`.
 Do not duplicate servers, replace custom skills, reset policy, or repeat login for a valid session.
-After enrolment, treat the setup terminal as an untrusted client. Its answers can only propose security changes.
-Send changes to rules, decision mode, reviewer, limits, destinations, or regions through the same broker operation as `policy apply`.
-Only the enrolled owner interface can approve the exact changes. A channel switch follows [owner recovery](#owner-recovery) separately.
-Do not apply any part of a rejected, stale, unattended, or timed-out proposal. Without an approved initial policy, block tasks.
-Editing managed integrations alone needs no broker approval. Those edits cannot change broker settings or register an owner.
+Setup and `narrowkey policy apply` change rules from an interactive terminal on the owner socket. The user accepts the change in that terminal.
+A policy proposal from the agent socket needs a decision in the [owner terminal](#approval-channels).
+Do not apply any part of a rejected, stale, unattended, or timed-out proposal. Without an initial policy, block tasks.
 Roll back partial edits per target. Report skipped entries and any host restart needed.
 `narrowkey doctor` checks service health, storage, bypass risks, tool discovery, and approval support without printing secrets.
 Report external trust as unknown. Show the current principal when signed in and explain what the owner must check.
@@ -220,11 +268,11 @@ Do not probe clusters, Vault, or other external systems. Do not mark external tr
 
 Keep the existing [release process](releasing.md) for the Python package. Development describes the security level of release 0.2.0.
 Users of the Docker launcher must pin `narrowkey==0.1.*` before upgrading. In v0.2, `run` exits with this guidance.
-Version the broker protocol and state schema separately.
-For upgrades, stop the service before `uv tool upgrade narrowkey`. Rerun setup to check compatibility before restarting.
-Back up state and migrate atomically. Keep enrolment and policy. Reject incompatible clients.
-Before removing the package, use `narrowkey uninstall` with owner approval to stop and unregister the service.
-Remove only managed integrations and clear local credentials. Keep audit history and enrolment to prevent a reinstall from bypassing recovery.
+Version the broker protocol and state schema separately. The service reports a build identifier. Setup compares it with its own.
+After `uv tool upgrade narrowkey`, run setup again. It restarts the service with the new version after the user agrees.
+Migrate state atomically. Keep policy, profile, and connected clients. Reject incompatible clients.
+Before removing the package, run `narrowkey uninstall` in an interactive terminal to stop and unregister the service.
+Remove only managed integrations and clear local credentials. Keep audit history.
 
 ### Agent hosts and skills
 
@@ -239,15 +287,15 @@ Prefer host registration where one host serves several agents. Offer standalone 
 [T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md) can add tools alongside an agent's own tools.
 Check both places before writing. [OpenCode](https://opencode.ai/docs/skills/) can discover local skills and supports skills through MCP.
 Use tool descriptions and CLI help when the host cannot load a skill.
-Keep registration separate from trust. Discovery of an installed host confers no right to approve requests.
+Discovery of an installed host confers no right to approve requests. Only selection in setup connects a client.
 
 ## Login and local storage
 
 ### Development login
 
-1. Select a named profile during setup or request sign-in with `narrowkey login --profile test`.
-   Any local client can request login. The profile argument is a suggestion. Only the owner interface selects and approves it.
-   Use the policy's STS home region for later logins. A different account needs a separate owner-approved policy before any task.
+1. Select a named profile during setup. Sign in again with `narrowkey login` in an interactive terminal.
+   Accept login only on the owner socket from a process with a controlling terminal. Agents cannot start a login.
+   Use the policy's STS home region for later logins. A different account needs a new policy from setup before any task.
 2. Support browser login profiles and IAM Identity Center profiles with temporary credentials and a known expiry.
    Use the AWS CLI sign-in flow for the selected profile if necessary. Do not accept static keys or root credentials.
 3. The helper uses the SDK provider for that profile. Check the returned account and ARN before task approval.
@@ -259,12 +307,12 @@ An existing v0.1 profile can be selected again. Do not import previous tasks or 
 During setup and login, check the parent with regional STS. Check the caller identity and request a short deny-all scoped session.
 Call `GetCallerIdentity` with that session inside the helper. Compare the account, ARN, and user ID with the parent's response.
 Discard the session without delivery. Block login on errors, identity mismatch, a missing expiry, or an existing scope layer.
-Before starting the provider, ask the owner to approve the profile and show the external trust warning.
-After sign-in, show the actual principal on the owner channel before enabling grants. Do not repeat the warning per read.
-Do not mistake a successful identity lookup for proof of scoping support.
-After restart, the first login request triggers the owner prompt. If no channel exists, return `owner_offline` and stay signed out.
-If the prompt times out after 120 seconds, stay signed out. Do not start the AWS provider before owner approval.
-Successful login enables new tasks under the approved policy. Only an owner-approved login can replace a live login.
+After sign-in, show the actual account and role in the terminal that started it. Show the external trust reminder there.
+Do not repeat the warning per read. Do not mistake a successful identity lookup for proof of scoping support.
+After a restart, sign in again only with the saved profile and only without a browser. The principal must match the saved principal.
+If the session has expired, return `login_required` and stay signed out. Do not open a browser for an agent request.
+If browser sign-in does not finish in 75 seconds, stay signed out.
+Successful login enables new tasks under the saved policy. Only setup or `narrowkey login` can replace a live login.
 Any local client can log out or lock access.
 
 ### Protected login target
@@ -294,7 +342,7 @@ Refresh cannot extend a task deadline, reset counters, or relax policy.
 
 These are platform targets. The current file locks and terminal prompts need replacements on Windows.
 The unsigned macOS preview cannot claim exclusive Keychain access through a shared Python interpreter.
-In Development, ask the owner to select the external profile again after restart.
+In Development, reuse the saved profile after a restart only while its session is valid.
 `logout` locks access, closes tasks, removes local login material, and reports outstanding AWS expiry times.
 It does not sign the user out of unrelated browser or AWS sessions.
 
@@ -324,7 +372,7 @@ Quote and escape the agent's proposed goal and evidence. A friendly label cannot
 Let the owner inspect the full IAM scope and edit the proposal before approval.
 Store the approved text, source, account, client binding, policy version, limits, and absolute UTC deadline.
 The broker assigns the ID. A changed goal or wider scope needs a new approval.
-The owner must approve each preview task. A paired client can collect this decision for its own tasks.
+The owner must approve each preview task. A connected client can collect this decision for its own tasks.
 
 ### Approval channels
 
@@ -332,36 +380,32 @@ Desktop approval means a decision inside the agent conversation. The client rend
 [form](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) with the broker's task or access summary.
 Put Deny first and make the user select a decision. An empty response, a dismissal or a generic tool approval grants nothing.
 
-1. During setup, start `narrowkey approve` in a separate terminal and enter the saved recovery code.
-   Keep one owner terminal. Reject a requester on that terminal. Check the peer PID and terminal through the OS.
-   A process without a controlling terminal can request access only if the OS reports that state.
-2. On the first eligible request, show the reported client name, PID and scope in the owner terminal.
-   Offer a one-time decision or **Pair this client and decide inside it**.
-   Display a random six-digit code in the client's form. The owner enters it in the terminal.
-   The broker records a pair only if the code matches and the user approves the request in the client.
-   A wrong code, cancellation, timeout or missing response cannot establish trust.
-3. Bind this choice to the adapter PID and a random session value kept in the stdio adapter's memory.
+1. Setup registers each selected agent with `narrowkey mcp --client NAME` and records the name as a connected client.
+   For a host that setup cannot edit, show the command to add. Clear the name when the user removes the agent or uninstalls.
+2. Route the task and scoped grant decisions of a connected client to its form. Apply normal policy and reviewer checks first.
+   The client cannot decide a CLI request or the request of another client.
+   Bind each challenge to the adapter PID and a random session value kept in the stdio adapter's memory.
    Keep the value and broker challenge out of tool arguments, tool results, files, logs and the model conversation.
-   A client name or advertised capability grants no authority.
-   The Development build trusts a paired client to ask the human. A dishonest paired client can fabricate answers.
-4. Route only this client's task and scoped grant decisions to its form. Apply normal policy and reviewer checks first.
-   The client cannot decide a CLI request or another client's request.
-   For a multi-round form, bind the reply to the original tool, arguments, pending challenge and deadline.
-   Consume the reply once. Do not send the proposal again on resumption.
-5. Keep sign-in, policy changes, reviewer keys, unlocks, recovery and administration in the owner terminal.
-   Use that terminal for clients without form support and tasks that need manual version checks.
-   If a provider cannot display the form, invalidate its challenge before the terminal takes over.
+3. Send all other decisions to the owner terminal. The user starts it with `narrowkey approve` in an interactive terminal when needed.
+   This includes CLI requests, unknown clients, and clients without form support.
+   It also includes unlocks, resume, catalog updates, and tasks that need manual version checks.
+   Keep one owner terminal. Reject a requester on that terminal. Check the peer PID and terminal through the OS.
+4. For a multi-round form, bind the reply to the original tool, arguments, pending challenge and deadline.
+   Consume the reply one time. Do not send the proposal again on resumption.
+5. If a provider cannot display the form, cancel its challenge before the terminal takes over.
    If the necessary channel is offline, return `owner_offline`. Expire unanswered requests after 120 seconds or at the task deadline, whichever comes first.
-6. Terminal disconnect cancels terminal decisions, incomplete pairing and unlocks. Existing paired sessions can continue.
-   A new stdio process must pair again. Lock, logout, identity changes, policy replacement, catalog installation and broker restart invalidate pairings.
-   Credentials already delivered can remain usable until AWS expiry.
+6. Terminal disconnect cancels terminal decisions and unlocks. Credentials already delivered can stay usable until AWS expiry.
+
+**Development limit.** The broker identifies a connected client by the name in its launch command.
+Another process that runs as the same user can use that name and answer forms. That process can also use the AWS profile directly.
+Protected mode needs a client identity that the OS checks.
 
 Combine identical pending prompts per session. Limit identical proposals to three prompts per minute per OS user.
 Do not cache a positive decision across requests.
 Do not treat model output, chat text, or tool execution approval as task approval.
 Do not silently try another channel after the user declines or cancels.
 On transport failure, expire the old challenge before offering another.
-The owner must approve critical access. Do not collect passwords or recovery codes through MCP.
+The owner must approve critical access. Do not collect passwords or keys through MCP.
 
 A proposal stays `pending` until the owner decides or it ends. Only acceptance creates a task ID and an `active` task.
 A lock makes active tasks `suspended`. Owner resume can restore them to `active`.
@@ -370,34 +414,13 @@ Closed and expired tasks cannot reopen. Keep records from earlier sessions avail
 Any local client can lock access without extending deadlines. `narrowkey resume --task t42` needs owner approval.
 Recheck policy and deadlines on resume. Do not restore an unlock or an old grant.
 
-### Owner recovery
-
-The owner must finish initial setup on a trusted host before connecting agents. This first step establishes local trust.
-Generate a random recovery code with at least 128 bits of entropy. Show it once in the initial interactive owner interface.
-Ask the owner to store it outside the agent's reach and check it before enabling login.
-Save only a verifier and the selected channel in the service state. Keep both across logout, disconnect, restart, and upgrade.
-Do not send the code through the agent API, logs, arguments, or environment.
-
-The owner enters the saved code in a hidden prompt in `narrowkey approve`.
-Use it on each reconnect, including after a reboot. Suggest a password manager the agent cannot access.
-Check it on the private owner channel and bind the connection to that terminal. Reject piped input.
-After five failures in a minute, pause pairing for one minute per OS user. Keep that timer across service restarts.
-The code authenticates the channel only. A separate one-use decision must still approve each pending operation.
-After disconnect, repeat this procedure without reinstalling.
-A client pairing cannot replace the owner terminal or authorize recovery.
-
-When no owner is connected, `setup` reports how to reconnect. It cannot issue a replacement code or reset enrolment.
-If you lose or share the code, run `narrowkey rotate-code` and approve the change through a live owner channel.
-Without a code or a live owner channel, stop and rebuild on a trusted host.
-Do not carry over sessions, policy, or credentials into a new installation. This procedure cannot defend against same-user file replacement.
-
 ## Policy and IAM
 
 Keep the authoritative, versioned policy in broker-controlled storage. Let the user view it with `narrowkey policy show`.
 `policy edit` opens a temporary copy. `policy validate` checks a candidate without applying it.
 `policy apply FILE` and `setup` send candidate bytes to the broker. The broker parses them once and rejects duplicate keys.
-Show the effective changes on the enrolled owner channel, including newly automatic access and any removed restrictions.
-Bind approval to the current policy revision, candidate digest, owner channel, and one-use challenge.
+Show the effective changes before the user accepts them, including newly automatic access and any removed restrictions.
+Bind an owner terminal decision to the current policy revision, candidate digest, and one-use challenge.
 Recheck the binding before committing the approved bytes atomically. Reject stale edits. Do not reopen the candidate file for commit.
 Skip the prompt for an unchanged policy. Record the decision and policy revision in the audit log.
 A broken policy blocks new access. Tightening applies before the next delivery. Relaxing cannot expand existing task bounds.
@@ -1147,7 +1170,7 @@ Reject unknown options and repeated arguments. Use these command forms after `na
 
 | Command | Arguments |
 |---|---|
-| `login` | Optional `--profile NAME` suggestion |
+| `login` | None. Run it in an interactive terminal. |
 | `lock`, `logout` | None |
 | `resume` | Exactly one of `--task ID` or `--all` |
 | `close`, `audit` | One task ID |
@@ -1157,7 +1180,8 @@ Reject unknown options and repeated arguments. Use these command forms after `na
 | `grants` | `--task ID` |
 | `exec` | `--grant ID -- COMMAND [ARG ...]` |
 | `setup` | No arguments, `--agents NAME`, or `--no-agents` |
-| `approve`, `serve`, `doctor`, `rotate-code`, `uninstall` | None |
+| `approve`, `serve`, `doctor`, `uninstall` | None |
+| `mcp` | Optional `--client NAME` |
 | `policy` | `show`, `edit`, `validate FILE`, or `apply FILE` |
 
 For `request`, the optional `--task ID` and `--full` shortcuts set `task_id` and `mode` respectively.
@@ -1256,7 +1280,7 @@ If AWS cannot express the requested scope and lifetime, reject the unlock. Treat
 The broker cannot bound subsequent sessions or persistent effects that those powers allow.
 
 `lock` applies to the whole login. Cancel unlocks, suspend all tasks, and clear pending approvals and cached grants.
-Block new task creation, unlocks, grants, and delivery. Keep status, audit, close, logout, and owner recovery available.
+Block new task creation, unlocks, grants, and delivery. Keep status, audit, close, logout, and the owner terminal available.
 Owner approval of `resume --task ID` restores only that task under its original deadline. Other tasks stay suspended.
 Allow individual grants and task unlocks for resumed tasks. Keep new tasks and global unlocks blocked until owner-approved `resume --all`.
 The latter rechecks all suspended tasks and enables new tasks. Keep expired and closed tasks closed.
@@ -1298,15 +1322,17 @@ Record only pass or fail. Do not send identity proofs to external systems or inf
 |---|---|
 | Run setup twice with a host and a standalone agent | One registration per intended target. No unrelated changes or duplicate prompts. |
 | Use manual setup without a ceiling file | Approve one task with one resource. Ask for its read. Reject unrelated resources and an empty proposal. |
-| Restart the service or disconnect the owner terminal, then run setup from the agent | No new code or ownership transfer. Reconnect with the saved code. Login still needs owner approval. |
+| Run setup, `login`, or `policy apply` without a controlling terminal | The broker rejects the owner socket call. No login or policy change follows. |
+| Restart the service with a valid and an expired profile session | The valid session signs in again with the same principal. The expired session returns `login_required`. No browser opens. |
+| Run setup right after `launchctl kickstart -k`, then after an upgrade | Setup waits for the service. It asks before a restart only after an upgrade. No duplicate registration and no stack trace. |
 | Start two brokers for the same user | One holds the lock. The second cannot replace the socket, owner, or journal. |
 | Omit the list prefix, mix task scope forms, or add a region to a full request | Reject each malformed request before review. |
 | List a prefix with a child read rule | A denied child blocks listing. An ask child needs owner approval. A sibling rule has no effect. |
 | Poll twice after approval, then after expiry | One STS grant at decision time. Both polls return its ID. The last poll returns no grant. |
 | Lock two tasks and resume one | Only the selected task can request a grant. Neither regains a previous unlock. |
 | Send scripted input to the command requesting an unlock or a policy edit | No approval follows. The separate owner channel shows the requester. No channel returns `owner_offline`. |
-| Script a setup rerun that changes customer reads from `ask` to `allow` | Test offline, rejection, timeout, and a stale decision. The rule stays `ask` without separate owner approval. |
-| Approve the setup change, then request customer data | The approved revision applies to new tasks. The old task still needs owner approval for the read. |
+| Propose a policy that changes customer reads from `ask` to `allow` from the agent socket | Test offline, rejection, timeout, and a stale decision. The rule stays `ask` without an owner terminal decision. |
+| Apply the policy change, then request customer data | The approved revision applies to new tasks. The old task still needs owner approval for the read. |
 | Run `propose`, `status`, `request`, `grants`, and `exec` in separate processes | Same login sees the decision and grant. Another UID or a later login cannot claim them. |
 | Try static, root, expired, or unscopable credentials | Reject each source before task approval. No parent material appears in diagnostics. |
 | Run setup and diagnostics with a profile trusted by a simulated external service | Warn about external access and recommend a dedicated principal. Report unknown trust even after a successful scope check. |
@@ -1319,8 +1345,8 @@ Record only pass or fail. Do not send identity proofs to external systems or inf
 | Request customer records under the same batch with a forged reviewer approval | No delivery before owner approval. A denial leaves the manifest accessible. |
 | Request a parent scope that includes customer records | No automatic grant can expose those records. Test with both `allow` and `review` on the parent. |
 | Use a client without elicitation | The owner terminal handles the request. A forged MCP acceptance grants nothing. |
-| Pair one client, then use another client with the same name | Only the original adapter can answer its own challenges. |
-| Send a client answer before the terminal code matches | Neither access nor pairing takes effect until both decisions succeed. |
+| Start an adapter with a client name that setup did not select | The owner terminal handles its requests. Its form answers grant nothing. |
+| Answer the challenge of one connected adapter from another adapter | Only the original adapter can answer its own challenges. |
 | Change a proposed task after approval | The broker rejects the change. The reviewer sees the original approved goal. |
 | Reject a task, cancel a prompt, or replay approval | No credentials. No automatic retry through another channel. |
 | Request a sibling object or a parent list containing a denied child | Narrowkey denies the request. AWS rejects reuse of an exact grant for another target. |
