@@ -21,6 +21,24 @@ repos:
         entry: uv run --locked bandit -c pyproject.toml -r src tests
         language: unsupported
         pass_filenames: false
+      - id: rumdl-check
+        name: Markdown lint
+        entry: uv run --locked rumdl check .
+        language: unsupported
+        pass_filenames: false
+        files: (\.md$|^pyproject\.toml$)
+      - id: rumdl-fmt
+        name: Markdown formatting
+        entry: uv run --locked rumdl fmt --check .
+        language: unsupported
+        pass_filenames: false
+        files: (\.md$|^pyproject\.toml$)
+      - id: vale
+        name: Docs ASD-STE100 check
+        entry: uv run --locked vale docs
+        language: unsupported
+        pass_filenames: false
+        files: ^(docs/.*\.md|\.vale\.ini|\.vale/.*)$
       - id: pytest
         name: Tests
         entry: uv run --locked pytest

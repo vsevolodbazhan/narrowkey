@@ -1,0 +1,6 @@
+extends: occurrence
+message: "Keep sentences to 20 words or fewer in ASD-STE100 (found %s words)."
+level: error
+scope: sentence
+token: '\b[A-Za-z0-9]+(?:[-''][A-Za-z0-9]+)*\b'
+max: 20

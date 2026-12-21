@@ -29,7 +29,9 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
+    "rumdl>=0.4.3",
     "ty>=1.5.0",
+    "vale>=3.31.0.0",
 ]
 
 [tool.bandit.assert_used]
@@ -51,6 +53,15 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM", "C4", "PT", "RUF"]
 
 [tool.ty.terminal]
 error-on-warning = true
+
+[tool.rumdl]
+flavor = "gfm"
+disable = ["MD013"]
+
+[tool.rumdl.per-file-ignores]
+"README.md" = ["MD033", "MD041"]
+"AGENTS.md" = ["MD041"]
+"CLAUDE.md" = ["MD041"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

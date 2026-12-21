@@ -470,7 +470,9 @@ dev = [
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "rumdl" },
     { name = "ty" },
+    { name = "vale" },
 ]
 
 [package.metadata]
@@ -489,7 +491,9 @@ dev = [
     { name = "pre-commit", specifier = ">=4.7.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.8" },
+    { name = "rumdl", specifier = ">=0.4.3" },
     { name = "ty", specifier = ">=1.5.0" },
+    { name = "vale", specifier = ">=3.31.0.0" },
 ]
 
 [[package]]
@@ -835,6 +839,21 @@ wheels = [
 ]
 
 [[package]]
+name = "rumdl"
+version = "0.4.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/74/e8/f18ae3fa4626e01d0f25a23692a7b3a894ebcc2ebf5b398d5fe1e146f015/rumdl-0.4.3.tar.gz", hash = "sha256:23a5b3eb3f0a58c62747760d2c4fbe20b67a2324cc622c80bc3654c571bdb39a", size = 6742866, upload-time = "2026-12-20T21:15:12.859Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/07/3f/eb6f58ab3ed56fc8ae7fa5ac9116ec9386f3e7c5d49c774e724b0a5ca696/rumdl-0.4.3-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:1893257d83508b0c49412cd5e275ce454aebb387e0920c52e97479798fa7a43c", size = 10024117, upload-time = "2026-12-20T21:15:03.777Z" },
+    { url = "https://files.pythonhosted.org/packages/4c/21/6ff1ad3fc9b4956de424ce9e6478a57f8b827645a912565a8cd553afee5d/rumdl-0.4.3-py3-none-macosx_11_0_arm64.whl", hash = "sha256:348616c8365a98c841e79c7bfe6cf7c961cf426c6d34f53bd138033ce4528ce8", size = 9341492, upload-time = "2026-12-20T21:14:55.72Z" },
+    { url = "https://files.pythonhosted.org/packages/22/61/adca9c91dcb13f7d66a1d6c2476abacc8e7b050f926ca96e0860310f7a64/rumdl-0.4.3-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:524665be491fb943a386dd242ac3f52bbe842c258140dffe3bca5a0e09020c6c", size = 9681799, upload-time = "2026-12-20T21:14:58.903Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/24/3a595b4ccc2f02e4da5d23ae86b4cc1329fde747c268b2934f57c39327ac/rumdl-0.4.3-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:7360c0bc8b23ff0a20441c4aff90f72c54292ce7cad11cddd64f123b3fde80a7", size = 10426552, upload-time = "2026-12-20T21:15:08.492Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/1f/459bdae937ef1e6e9ff87341c736126f513598f9ec0a7580105600d9da46/rumdl-0.4.3-py3-none-musllinux_1_2_aarch64.whl", hash = "sha256:f4b7d013af57e9d2e0ddf593a4ec234e2ddf7a3e65d2a68eaccf5116c5d3859b", size = 9655016, upload-time = "2026-12-20T21:15:01.166Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/eb/402b3e3f8dd29c8696a55433f5c5f61963d841cd4fdaeff85d0bbdb2ab40/rumdl-0.4.3-py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:6b35e0f3cad7b0c8a2dd863bf8e1a23586e2a710b4d5415eeac67454dc01328e", size = 10394416, upload-time = "2026-12-20T21:15:10.664Z" },
+    { url = "https://files.pythonhosted.org/packages/93/b5/3b6c637e6523d1885e9491284b3478ef89cca5e4d759801ab9632f20c1b3/rumdl-0.4.3-py3-none-win_amd64.whl", hash = "sha256:8770056b8e704a79b8872d3779939da859e5cca09587cd283249282c8faf3f1e", size = 10734102, upload-time = "2026-12-20T21:15:06.098Z" },
+]
+
+[[package]]
 name = "s3transfer"
 version = "0.19.4"
 source = { registry = "https://pypi.org/simple" }
@@ -998,6 +1017,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/2c/8f/89bff6f7703a2663a234374ee3ae9ec6b99815cb4cfbec2b9f78f781b749/uvicorn-0.58.0.tar.gz", hash = "sha256:fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f", size = 119380, upload-time = "2026-12-16T10:15:27.532Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0c/91/6f86d2781c752382f77f9b7f1dbbbaafd5172e9cc7b36a9804f99a0d9007/uvicorn-0.58.0-py3-none-any.whl", hash = "sha256:438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e", size = 89603, upload-time = "2026-12-16T10:15:26.102Z" },
+]
+
+[[package]]
+name = "vale"
+version = "3.31.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/67/e6/e717ffe9eafc17c84e5c7cb0a4a45b65e9e5a3b816245aaffba3123469f3/vale-3.31.0.0.tar.gz", hash = "sha256:156cee1ac5ec3c377d86239aa941c5eb5e9d146dac204933dd6990ae5dda4124", size = 5895, upload-time = "2026-12-14T17:03:05.116Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/76/44/a7f59af73e40dbaab74b82279a98e985dfe62ee3a7fd3167e7c23617c775/vale-3.31.0.0-py3-none-any.whl", hash = "sha256:a6b0497a6de9e618049a8a6704033bd209c08b77fd9cdf17a2b8aa3d098b123c", size = 6382, upload-time = "2026-12-14T17:03:04.166Z" },
 ]
 
 [[package]]

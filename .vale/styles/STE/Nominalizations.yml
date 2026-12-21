@@ -1,0 +1,25 @@
+extends: existence
+message: "Avoid nominalization '%s' in ASD-STE100; use a verb instead."
+level: error
+ignorecase: true
+tokens:
+  - assumption
+  - authorization
+  - closure
+  - configuration
+  - confirmation
+  - enforcement
+  - isolation
+  - issuance
+  - modification
+  - propagation
+  - reevaluation
+  - refusal
+  - refusals
+  - requirement
+  - requirements
+  - revocation
+  - termination
+  - utilization
+  - validation
+  - verification

@@ -1,0 +1,93 @@
+extends: substitution
+message: "Use '%s' instead of '%s' in ASD-STE100."
+level: error
+ignorecase: true
+swap:
+  additionally: also
+  alter: change
+  altered: changed
+  alters: changes
+  and/or: or
+  commence: start
+  confirm: check
+  confirmed: known
+  confirms: checks
+  distinct: different
+  e\.g\.: for example
+  ensure: make sure
+  ensures: makes sure
+  etc\.: and other items
+  every: each or all
+  exceed: be more than
+  exceeds: is more than
+  explicit: specified
+  explicitly: clearly
+  fresh: new
+  furthermore: also
+  however: but
+  i\.e\.: that is
+  in order to: to
+  initiate: start
+  insufficient: not enough
+  invalid: not valid
+  may: can
+  modify: change
+  modified: changed
+  modifies: changes
+  moreover: also
+  never: do not
+  nevertheless: but
+  nonetheless: but
+  obtain: get
+  obtained: got
+  obtains: gets
+  optionally: you can
+  overly: too
+  perform: do
+  performs: does
+  permit: allow
+  permitted: allowed
+  permits: allows
+  preserve: keep
+  preserved: kept
+  preserves: keeps
+  prior to: before
+  provide: give
+  provided: gave
+  provides: gives
+  refuse: reject
+  refused: denied
+  refuses: rejects
+  regardless: without regard
+  regarding: about
+  require: need or must
+  required: necessary
+  requires: needs
+  retain: keep
+  retained: kept
+  retains: keeps
+  retrieve: get
+  retrieved: got
+  retrieves: gets
+  should: must or can
+  submit: send
+  submitted: sent
+  submits: sends
+  sufficient: enough
+  supply: give
+  supplied: gave
+  supplies: gives
+  terminate: stop
+  unavailable: not available
+  unless: if ... not
+  usually: most often
+  utilize: use
+  utilized: used
+  utilizes: uses
+  validate: check
+  validated: checked
+  validates: checks
+  verify: check
+  verified: checked
+  verifies: checks
+  via: through or with

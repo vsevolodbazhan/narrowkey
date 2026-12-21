@@ -1,0 +1,9 @@
+extends: existence
+message: "Do not use contractions ('%s') in ASD-STE100."
+level: error
+ignorecase: true
+tokens:
+  - '\b(?:aren|can|couldn|didn|doesn|don|hadn|hasn|haven|isn|let|mustn|shouldn|wasn|weren|won|wouldn)''t\b'
+  - '\b(?:it|that|there|here|what|who)''s\b'
+  - '\b(?:we|you|they)''(?:re|ve|ll|d)\b'
+  - '\bI''(?:m|ve|ll|d)\b'
