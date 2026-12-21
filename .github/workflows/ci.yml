@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,3 +17,35 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --locked
       - run: uv run --locked pre-commit run --all-files --show-diff-on-failure
+
+  # Live AWS enforcement tests. The aws environment only deploys from main, and the
+  # CI role trusts only GitHub OIDC tokens issued for this environment.
+  aws:
+    if: github.event_name != 'pull_request'
+    needs: check
+    runs-on: ubuntu-latest
+    environment: aws
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NARROWKEY_AWS_PROFILE: narrowkey-ci
+      NARROWKEY_AWS_BUCKET: ${{ vars.AWS_TEST_BUCKET }}
+      NARROWKEY_AWS_REGION: ${{ vars.AWS_REGION }}
+      ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      # Narrowkey needs credentials with an expiry, so let the SDK assume the role
+      # from a web identity token instead of exporting static environment variables.
+      - name: Configure AWS web identity
+        run: |
+          test -n "$ROLE_ARN" && test -n "$NARROWKEY_AWS_BUCKET" && test -n "$NARROWKEY_AWS_REGION"
+          token="$RUNNER_TEMP/web-identity-token"
+          curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value > "$token"
+          printf '[profile %s]\nrole_arn = %s\nweb_identity_token_file = %s\nrole_session_name = github-%s\n' \
+            "$NARROWKEY_AWS_PROFILE" "$ROLE_ARN" "$token" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/aws-config"
+          echo "AWS_CONFIG_FILE=$RUNNER_TEMP/aws-config" >> "$GITHUB_ENV"
+      - run: uv run --locked pytest -m aws -v

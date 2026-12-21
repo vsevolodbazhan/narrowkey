@@ -9,6 +9,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.15"
 dependencies = [
     "boto3>=1.45.5",
+    "botocore[crt]>=1.45.5",
     "mcp>=2.4.0",
     "openai>=3.74.1",
     "pydantic>=2.14.4",
@@ -50,3 +51,4 @@ error-on-warning = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers"]
+markers = ["aws: live tests against a real AWS account, skipped unless configured"]

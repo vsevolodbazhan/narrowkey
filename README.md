@@ -29,6 +29,23 @@ uv run --locked pre-commit run --all-files --show-diff-on-failure
 
 The hook runs Ruff lint and formatting checks, ty, Bandit and pytest without rewriting files. When `pyproject.toml` or `uv.lock` is staged, it also runs `uv audit --locked`, which needs network access to the OSV vulnerability database. CI runs all six checks on pull requests and pushes to `main`.
 
+## Live AWS tests
+
+[`tests/test_live_aws.py`](tests/test_live_aws.py) checks that AWS enforces the issued grants: sibling reads, broader listings, writes, copies, deletes, bucket changes, role assumption and further scoping are denied, and grants expire. It runs against a dedicated test account created from [`infra/aws/test-account.yaml`](infra/aws/test-account.yaml), which holds only test fixtures. The stack creates a test bucket with SSE-S3, a CloudTrail trail with S3 data events for that bucket, a GitHub OIDC role, a role with no permissions that the tests try to assume, and a monthly budget alert.
+
+```sh
+aws cloudformation deploy --stack-name narrowkey-test --region <region> \
+  --template-file infra/aws/test-account.yaml --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides BudgetEmail=<email>
+
+NARROWKEY_AWS_PROFILE=<profile> NARROWKEY_AWS_REGION=<region> \
+NARROWKEY_AWS_BUCKET=narrowkey-test-<account>-<region> uv run pytest -m aws -v
+```
+
+The profile is the parent identity and needs temporary credentials, for example from `aws login` or `aws sso login`. It must be allowed everything the tests expect grants to be denied, so each denial proves the scoping. Without these variables the tests are skipped.
+
+In CI, the `aws` job runs after the checks on pushes to `main` and on manual runs. It assumes the stack's CI role with a GitHub OIDC token, and only from the `aws` environment, which deploys only from `main`. Set the environment variables `AWS_ROLE_ARN`, `AWS_REGION` and `AWS_TEST_BUCKET` from the stack outputs.
+
 ## Configure a trusted host
 
 Use one private local directory per broker, by default `~/.narrowkey` (override with `--home`). Keep its policy, SQLite database and lock files together. Only the trusted harness may run the CLI, select a task and agent, or edit these files. The broker uses local file locks across processes.
