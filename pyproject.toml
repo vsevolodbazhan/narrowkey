@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Task-scoped, short-lived AWS credentials for AI agents"
 authors = [{ name = "Vsevolod Bazhan" }]
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.15"
 dependencies = [
     "boto3>=1.45.5",
