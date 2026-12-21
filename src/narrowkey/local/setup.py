@@ -232,22 +232,41 @@ def summary(who, home, policy=None, clients=None):
     ui.row("Agents", ", ".join(integrations.label(n) for n in configured(clients)) or "None")
 
 
-def overview(info, policy):
-    """Human status for narrowkey status in a terminal."""
+def overview(info, policy, rows=(), warnings=()):
+    """Human status for narrowkey status and doctor in a terminal. Warnings come last."""
     ui.title("Narrowkey")
     who = info.get("principal") or info.get("saved_principal")
     if not who:
         typer.echo("  Not set up. Run narrowkey setup.")
         return
     summary(who, info.get("home"), policy, info.get("clients"))
-    if info.get("principal"):
-        ui.row("Signed in", "Yes")
-    else:
-        ui.row("Signed in", "No. Run narrowkey login.")
+    ui.row("Signed in", "Yes" if info.get("principal") else "No. Run narrowkey login.")
     ui.row("Access", "Locked. Run narrowkey resume --all." if info.get("locked") else "Open")
     ui.row("Terminal", "narrowkey approve is open" if info.get("owner") else "Not open")
+    for label, value in rows:
+        ui.row(label, value)
+    notes: list[str] = list(warnings)
     if info.get("build") != BUILD:
-        ui.warn("A newer version is installed. Run narrowkey setup to restart.")
+        notes.append("A newer version is installed. Run narrowkey setup to restart.")
+    if notes:
+        typer.echo()
+    for note in notes:
+        ui.warn(note)
+
+
+def checkup(diagnostic, policy):
+    """Human doctor report. Names files and variables, never their values."""
+    if diagnostic.get("error") == "broker_offline":
+        ui.title("Narrowkey")
+        ui.error("The Narrowkey service is not running. Run narrowkey setup.")
+        return
+    rows = [("Agent tools", f"{len(diagnostic.get('tools') or [])} available")]
+    if diagnostic.get("environment"):
+        rows.append(("AWS variables", ", ".join(diagnostic["environment"])))
+    readable = [str(Path(p)).replace(str(Path.home()), "~") for p in diagnostic["accessible"]]
+    rows += [("Agents can read" if i == 0 else "", path) for i, path in enumerate(readable)]
+    notes = [diagnostic["warning"], *([TRUST_NOTE] if diagnostic.get("principal") else [])]
+    overview(diagnostic, policy, rows, notes)
 
 
 def choose_profile():

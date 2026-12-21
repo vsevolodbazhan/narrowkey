@@ -109,17 +109,20 @@ def approve():
 
 
 @command
-def doctor():
+def doctor(as_json: JsonFlag = False):
     """Report local broker and AWS bypass risks without printing credentials."""
     diagnostic = setup.diagnostic()
     try:
         diagnostic.update(rpc("status"))
+        diagnostic["tools"] = integrations.check()
+    except OSError, Error:
+        diagnostic.setdefault("error", "broker_offline")
+    if as_json or not terminal():
         if diagnostic.get("principal"):
             diagnostic["warning"] += f" {TRUST_NOTE}"
-        diagnostic["tools"] = integrations.check()
-    except OSError:
-        diagnostic.update(error="broker_offline")
-    show(diagnostic)
+        show(diagnostic)
+    else:
+        setup.checkup(diagnostic, setup.safe_policy())
 
 
 @app.command(cls=StrictCommand)
@@ -284,6 +287,7 @@ REASONS = {
     "login_in_terminal": "Run narrowkey login in a terminal.",
     "run_setup_first": "Run narrowkey setup first.",
     "profile_not_found": "That AWS profile is gone. Run narrowkey setup to choose another one.",
+    "login_failed": "AWS sign-in did not finish. Run narrowkey setup to try again.",
     "aws_cli_required": "Install the AWS CLI, then try again.",
     "profile_not_created": "The AWS CLI did not create that profile.",
     "invalid_profile": "Use letters, digits and . _ - for the profile name.",

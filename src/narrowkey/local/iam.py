@@ -4,7 +4,8 @@ import re
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-import botocore.session
+from botocore.loaders import create_loader
+from botocore.regions import EndpointResolver
 
 from narrowkey.policy import Target
 
@@ -91,11 +92,16 @@ def catalog():
 
 @lru_cache
 def regions():
-    session = botocore.session.get_session()
+    """Region to partition, from botocore's bundled data.
+
+    Do not use a botocore session here: it reads AWS_PROFILE and AWS_DEFAULT_PROFILE and
+    fails with ProfileNotFound when they name a profile that no longer exists.
+    """
+    resolver = EndpointResolver(create_loader().load_data("endpoints"))
     return {
         r: part
-        for part in session.get_available_partitions()
-        for r in session.get_available_regions("sts", partition_name=part)
+        for part in resolver.get_available_partitions()
+        for r in resolver.get_available_endpoints("sts", part)
     }
 
 

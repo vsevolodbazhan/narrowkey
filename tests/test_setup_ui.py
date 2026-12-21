@@ -737,3 +737,89 @@ def test_rerun_with_a_deleted_profile_offers_the_picker(broker, monkeypatch):
     assert "Setup complete" in out
     assert "Traceback" not in out
     assert broker.dispatch("status", {}, AGENT)["profile"] == "work"
+
+
+FAKE_AWS = """#!/bin/sh
+# Stand-in for aws login: print what the real CLI prints and write the profile.
+echo "Attempting to open the login page for us-east-1 in your default browser."
+echo "If the browser does not open, open the following URL:"
+echo ""
+echo "https://signin.aws.amazon.com/v1/authorize?code=fake"
+case "$*" in *"--region us-east-1"*) ;; *) echo "region missing" >&2; exit 2;; esac
+ERROR="aws: [ERROR]: An error occurred (AccessDenied) when logging in"
+[ -n "$FAIL" ] && { echo "$ERROR"; exit 255; }
+SESSION="arn:aws:sts::1:assumed-role/R/s"
+printf '[profile %s]\\nlogin_session = %s\\n' "$3" "$SESSION" >> "$AWS_CONFIG_FILE"
+echo ""
+echo "Updated profile $3 to use arn credentials."
+"""
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_new_profile_keeps_aws_login_output_in_layout(monkeypatch, tmp_path, capsys, fail):
+    fake = tmp_path / "aws"
+    fake.write_text(FAKE_AWS)
+    fake.chmod(0o755)
+    config = tmp_path / "config"
+    config.write_text("")
+    monkeypatch.setenv("NARROWKEY_AWS_CLI", str(fake))
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(config))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "none"))
+    monkeypatch.delenv("AWS_REGION", raising=False)
+    monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
+    if fail:
+        monkeypatch.setenv("FAIL", "1")
+    monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: "narrowkey")
+    if fail:
+        with pytest.raises(Error, match="login_failed"):
+            wizard.new_profile()
+    else:
+        assert wizard.new_profile() == ("narrowkey", None)
+    captured = capsys.readouterr()
+    out = ANSI.sub("", captured.out + captured.err)
+    assert "  Opening the browser to sign in…" in out
+    assert "      https://signin.aws.amazon.com/v1/authorize?code=fake" in out
+    for noise in ("Attempting to open", "Updated profile", "region missing"):
+        assert noise not in out
+    for line in out.splitlines()[2:]:  # after the "AWS profile" heading
+        assert not line or line.startswith("  "), line
+    if fail:
+        assert "  ✗ aws: [ERROR]: An error occurred (AccessDenied) when logging in" in out
+    else:
+        assert "  ✓ Signed in" in out
+
+
+def test_stale_default_profile_does_not_break_region_lookup(monkeypatch):
+    from narrowkey.local import iam
+
+    iam.regions.cache_clear()
+    monkeypatch.setenv("AWS_DEFAULT_PROFILE", "deleted")
+    monkeypatch.setenv("AWS_PROFILE", "deleted")
+    try:
+        assert iam.regions()["ap-south-1"] == "aws"
+    finally:
+        iam.regions.cache_clear()
+
+
+def test_doctor_in_terminal(broker, monkeypatch, tmp_path):
+    keys(monkeypatch, ENTER, ENTER)
+    assert run("--no-agents")[0].exit_code == 0
+    from narrowkey import cli
+
+    (tmp_path / "home/.aws").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "home/.aws/config").write_text("")
+    monkeypatch.setenv("AWS_DEFAULT_PROFILE", "deleted")
+    monkeypatch.setattr(cli, "rpc", lambda op, **kw: broker.dispatch(op, kw, AGENT))
+    monkeypatch.setattr(cli, "terminal", lambda: True)
+    monkeypatch.setattr(integrations, "check", lambda: ["create_task"] * 6)
+    out = ANSI.sub("", CliRunner().invoke(app, ["doctor"]).output)
+    for text in (
+        "AWS account       123456789012",
+        "Agent tools       6 available",
+        "AWS variables     AWS_DEFAULT_PROFILE",
+        "Agents can read   ~/.aws/config",
+        "! Apps running as you can still use this profile directly.",
+    ):
+        assert text in out
+    assert "{" not in out
+    assert "deleted" not in out

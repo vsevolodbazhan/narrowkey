@@ -25,23 +25,51 @@ def profiles():
     }
 
 
-def new_profile():
-    name = typer.prompt("  Name for the new profile", default="narrowkey")
-    require(NAME.fullmatch(name), "invalid_profile")
-    aws = next(
-        (
-            p
-            for p in ("/usr/local/bin/aws", "/opt/homebrew/bin/aws", "/usr/bin/aws")
-            if Path(p).is_file()
-        ),
-        None,
-    )
-    if aws is None:
+URL = re.compile(r"https://\S+")
+
+
+def aws_cli():
+    # NARROWKEY_AWS_CLI lets tests use a fake CLI instead of opening a browser.
+    paths = (os.environ.get("NARROWKEY_AWS_CLI", ""), "/usr/local/bin/aws", "/opt/homebrew/bin/aws")
+    found = next((p for p in (*paths, "/usr/bin/aws") if p and Path(p).is_file()), None)
+    if found is None:
         raise Error("aws_cli_required")
-    # The AWS CLI asks its own questions in this terminal and writes the profile.
-    subprocess.run([aws, "login", "--profile", name], check=False)  # noqa: S603  # nosec B603
+    return found
+
+
+def new_profile(heading=True):
+    """Create a profile with aws login. Keep its questions and messages out of the screen."""
+    if heading:
+        ui.title("AWS profile")
+    name = typer.prompt("  Name for the new profile", default="narrowkey").strip()
+    require(NAME.fullmatch(name), "invalid_profile")
+    found = profiles()
+    if name in found:
+        ui.done(name)
+        return name, found[name].get("region")
+    region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "us-east-1"
+    typer.echo("  Opening the browser to sign in…")
+    command = [aws_cli(), "login", "--profile", name, "--region", region, "--no-cli-pager"]
+    output = []
+    with subprocess.Popen(  # noqa: S603  # nosec B603
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    ) as process:
+        for line in process.stdout or ():
+            output.append(line.rstrip())
+            for link in URL.findall(line):
+                ui.row("", typer.style(link, dim=True), 4)
+    if process.returncode != 0:
+        last = next((line for line in reversed(output) if line.strip()), "")
+        if last:
+            ui.error(last[:300])
+        raise Error("login_failed")
     found = profiles()
     require(name in found, "profile_not_created")
+    ui.done("Signed in")
     return name, found[name].get("region")
 
 
