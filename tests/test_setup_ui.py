@@ -58,6 +58,7 @@ def broker(tmp_path, monkeypatch):
     monkeypatch.setattr(setup, "owner", owner)
     monkeypatch.setattr(setup, "ensure_service", lambda: (b.dispatch("status", {}, AGENT), True))
     monkeypatch.setattr(integrations, "check", lambda: [])
+    monkeypatch.setattr(integrations, "installed", lambda name: False)
     monkeypatch.setattr(integrations, "STATE", tmp_path / "state")
     monkeypatch.setattr(custody, "STATE", tmp_path / "state")
     monkeypatch.setattr(setup, "STATE", tmp_path / "state")
@@ -151,6 +152,7 @@ def test_rerun_keeps_everything(broker, monkeypatch):
     keys(monkeypatch, ENTER, ENTER)
     assert run("--no-agents")[0].exit_code == 0
     policy = broker.policy
+    integrations.install("codex", integrations.plan("codex"))
     broker.put("clients", ["codex"])
     broker.invalidate(True)  # a restart signs the broker out
     keys(monkeypatch, ENTER)
@@ -669,3 +671,46 @@ def test_form_puts_task_and_access_in_the_first_two_lines():
     ]
     assert "Account    123456789012 / Investigator" in text
     assert label == "Approve"
+
+
+def test_rerun_offers_a_new_agent_config_once(broker, monkeypatch, tmp_path):
+    keys(monkeypatch, ENTER, ENTER)
+    assert run("--no-agents")[0].exit_code == 0
+    integrations.install("codex", integrations.plan("codex"))
+    broker.put("clients", ["codex"])
+    personal = tmp_path / "home/.claude-personal"
+    personal.mkdir(parents=True)
+    (personal / ".claude.json").write_text("{}")
+    monkeypatch.setattr(
+        integrations, "installed", lambda n: n in ("codex", "claude-code:~/.claude-personal")
+    )
+    keys(monkeypatch, ENTER)  # accept the picker with the new config preselected
+    result, out = run(input="\n")
+    assert result.exit_code == 0, out
+    assert "Agents            Codex" in out
+    assert "Not connected yet: Claude Code (~/.claude-personal)" in out
+    assert "✓ Codex, Claude Code (~/.claude-personal)" in out
+    assert "✓ Claude Code (~/.claude-personal) connected" in out
+    assert "  Claude Code (~/.claude-personal)  ~/.claude-personal/.claude.json" in out
+    assert "What do you want to change?" not in out
+    assert "narrowkey" in (personal / ".claude.json").read_text()
+    keys(monkeypatch, ENTER)
+    result, out = run()
+    assert "Agents            Codex, Claude Code (~/.claude-personal)" in out
+    assert "Not connected yet" not in out
+
+
+def test_cleared_new_config_is_not_offered_again(broker, monkeypatch, tmp_path):
+    keys(monkeypatch, ENTER, ENTER)
+    assert run("--no-agents")[0].exit_code == 0
+    personal = tmp_path / "home/.claude-personal"
+    personal.mkdir(parents=True)
+    (personal / ".claude.json").write_text("{}")
+    monkeypatch.setattr(integrations, "installed", lambda n: n == "claude-code:~/.claude-personal")
+    keys(monkeypatch, DOWN, DOWN, SPACE, ENTER)  # clear it in the picker
+    assert run()[0].exit_code == 0
+    keys(monkeypatch, ENTER)
+    result, out = run()
+    assert result.exit_code == 0, out
+    assert "Not connected yet" not in out
+    assert "What do you want to change?" in out

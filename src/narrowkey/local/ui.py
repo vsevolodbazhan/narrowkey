@@ -38,8 +38,8 @@ def title(text):
     typer.secho("\n" + text, bold=True)
 
 
-def row(label, value):
-    typer.echo(typer.style(f"  {label:<18}", dim=True) + str(value))
+def row(label, value, width=18):
+    typer.echo(typer.style(f"  {label:<{width}}", dim=True) + str(value))
 
 
 YES = {"y", "yes", "н", "да"}  # н and т are y and n on a Russian keyboard layout

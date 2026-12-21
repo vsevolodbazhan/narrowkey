@@ -229,8 +229,7 @@ def summary(who, home, policy=None, clients=None):
         ui.row("Local protection", "Development")
         return
     ui.row("Decisions", policy_mode(policy) if policy else "Not set")
-    ordered = sorted(clients or [], key=lambda c: list(LABELS).index(c) if c in LABELS else 99)
-    ui.row("Agents", ", ".join(LABELS.get(c, c) for c in ordered) or "None")
+    ui.row("Agents", ", ".join(integrations.label(n) for n in configured(clients)) or "None")
 
 
 def overview(info, policy):
@@ -264,10 +263,30 @@ def decisions(account, home):
 
 def configured(clients):
     """Agent configs that setup manages, plus manual hosts the broker trusts."""
-    return [*integrations.managed(), *(n for n in MANUAL if n in (clients or []))]
+    found = [*integrations.managed(), *(n for n in MANUAL if n in (clients or []))]
+    order = integrations.instances()
+    return sorted(found, key=lambda n: order.index(n) if n in order else len(order))
 
 
-def agents(current, agent=None):
+def skipped(names=None):
+    """Agent configs the user cleared when setup offered them. Do not offer them again."""
+    path = STATE / "skipped-agents"
+    known = set(path.read_text().split()) if path.is_file() else set()
+    if names is not None:
+        path.write_text("\n".join(sorted(known | set(names))) + "\n")
+    return known
+
+
+def unconnected(current):
+    """Installed agent configs that setup has not connected or offered before."""
+    return [
+        n
+        for n in integrations.instances()
+        if n not in MANUAL and n not in current and n not in skipped() and integrations.installed(n)
+    ]
+
+
+def agents(current, agent=None, extra=()):
     """Return (selected instances, applied plans). Trust follows the selection."""
     names = integrations.instances()
     if agent:
@@ -275,7 +294,9 @@ def agents(current, agent=None):
         names += [] if wanted in names else [wanted]
         selected = [n for n in names if n in {*current, wanted}]
     else:
-        preselect = current or [n for n in names if n not in MANUAL and integrations.installed(n)]
+        preselect = [*current, *extra] or [
+            n for n in names if n not in MANUAL and integrations.installed(n)
+        ]
         picks = ui.choose(
             "Agent integrations",
             [integrations.label(n) for n in names],
@@ -293,8 +314,10 @@ def agents(current, agent=None):
     plans = {n: c for n, c in plans.items() if c}
     if plans:
         typer.echo()
+        width = max(18, *(len(integrations.label(n)) + 2 for n in plans))
         for name, changes in plans.items():
-            ui.row(integrations.label(name), ", ".join(integrations.short(p) for p in changes))
+            files = ", ".join(integrations.short(p) for p in changes)
+            ui.row(integrations.label(name), files, width)
         if not ui.confirm("Apply?", default=True):
             return current, {}
     for name, changes in plans.items():
@@ -371,14 +394,22 @@ def rerun(info, policy, agent, skip, shown):
         summary(who, home, policy, clients)
     if not info.get("private"):
         offer_move(info["profile"], home, quiet=True)
-    if agent or skip:
+    current = configured(clients)
+    selected, plans = current, {}
+    fresh = [] if agent or skip else unconnected(current)
+    if fresh:
+        # A new agent config would otherwise stay hidden behind the Agents menu.
+        names = ", ".join(integrations.label(n) for n in fresh)
+        typer.echo(f"\n  Not connected yet: {names}")
+        selected, plans = agents(current, extra=fresh)
+        skipped([n for n in fresh if n not in selected])
+        choice = None
+    elif agent or skip:
         choice = 3 if agent else 0
     else:
         choice = ui.choose(
             "What do you want to change?", ["Nothing", "AWS profile", "Decisions", "Agents"]
         )
-    current = configured(clients)
-    selected, plans = current, {}
     if choice == 1:
         profile, region = choose_profile()
         if custody.moved() and profile != info["profile"]:
