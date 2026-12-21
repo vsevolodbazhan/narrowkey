@@ -11,7 +11,7 @@ import typer
 
 from . import BUILD, integrations, ui, wizard
 from .broker import TRUST_NOTE, WARNING
-from .integrations import LABELS, MANUAL, TARGETS
+from .integrations import LABELS, MANUAL
 from .presentation import describe, literal, policy_mode, role
 from .provider import clean_env
 from .schema import Error, dumps, require
@@ -230,12 +230,20 @@ def decisions(account, home):
     owner("policy_apply", candidate=candidate, **({"key": key} if key else {}))
 
 
+def configured(clients):
+    """Agent configs that setup manages, plus manual hosts the broker trusts."""
+    return [*integrations.managed(), *(n for n in MANUAL if n in (clients or []))]
+
+
 def agents(current, agent=None):
-    names = list(LABELS)
+    """Return (selected instances, applied plans). Trust follows the selection."""
+    names = integrations.instances()
     if agent:
-        selected = sorted({*current, integrations.canonical(agent)}, key=names.index)
+        wanted = integrations.canonical(agent)
+        names += [] if wanted in names else [wanted]
+        selected = [n for n in names if n in {*current, wanted}]
     else:
-        preselect = current or [n for n in TARGETS if integrations.installed(n)]
+        preselect = current or [n for n in names if n not in MANUAL and integrations.installed(n)]
         picks = ui.choose(
             "Agent integrations",
             [integrations.label(n) for n in names],
@@ -244,30 +252,30 @@ def agents(current, agent=None):
         )
         selected = [names[i] for i in picks]
     plans = {}
-    for name in [n for n in selected if n in TARGETS]:
+    for name in [n for n in selected if n not in MANUAL]:
         try:
             plans[name] = integrations.plan(name)
         except (Error, ValueError, OSError, TypeError) as exc:
-            ui.warn(f"Skipped {LABELS[name]}: {skip_reason(name, exc)}.")
+            ui.warn(f"Skipped {integrations.label(name)}: {skip_reason(name, exc)}.")
             selected.remove(name)
     plans = {n: c for n, c in plans.items() if c}
     if plans:
         typer.echo()
         for name, changes in plans.items():
-            ui.row(LABELS[name], ", ".join(integrations.short(p) for p in changes))
+            ui.row(integrations.label(name), ", ".join(integrations.short(p) for p in changes))
         if not ui.confirm("Apply?", default=True):
             return current, {}
     for name, changes in plans.items():
         try:
             integrations.install(name, changes)
         except Error, ValueError, OSError, TypeError:
-            ui.warn(f"Could not configure {LABELS[name]}. Its settings changed during setup.")
+            ui.warn(f"Could not configure {integrations.label(name)}. Its settings changed.")
             selected.remove(name)
-    owner("clients", names=selected)
+    owner("clients", names=sorted({integrations.kind(n) for n in selected}))
     for name in [n for n in current if n not in selected]:
-        for path in integrations.remove([name]):
+        for path in integrations.remove([name]) if name not in MANUAL else []:
             ui.warn(f"Kept {integrations.short(path)} because it changed after setup.")
-        ui.done(f"{LABELS[name]} disconnected")
+        ui.done(f"{integrations.label(name)} disconnected")
     return selected, plans
 
 
@@ -282,7 +290,7 @@ def skip_reason(name, exc):
 
 def connected(selected, plans):
     for name in plans:
-        ui.done(f"{LABELS[name]} connected")
+        ui.done(f"{integrations.label(name)} connected")
     for name in selected:
         if name in MANUAL:
             ui.row(LABELS[name], f"Add this MCP server in {LABELS[name]} settings:")
@@ -292,7 +300,7 @@ def connected(selected, plans):
             integrations.check()
         except Error, OSError:
             ui.warn("Could not reach the Narrowkey tools. Run narrowkey doctor.")
-        names = [LABELS[n] for n in plans if n in TARGETS]
+        names = list(dict.fromkeys(LABELS[integrations.kind(n)] for n in plans))
         joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
         typer.echo(f"  Restart {joined} to load Narrowkey.")
 
@@ -333,7 +341,8 @@ def rerun(info, policy, agent, skip, shown):
         choice = ui.choose(
             "What do you want to change?", ["Nothing", "AWS profile", "Decisions", "Agents"]
         )
-    selected, plans = clients, {}
+    current = configured(clients)
+    selected, plans = current, {}
     if choice == 1:
         profile, region = choose_profile()
         new = sign_in(profile, region)
@@ -343,8 +352,8 @@ def rerun(info, policy, agent, skip, shown):
     elif choice == 2:
         decisions(who["Account"], home)
     elif choice == 3:
-        selected, plans = agents(clients, agent)
-    if plans or any(n in MANUAL for n in selected if n not in clients):
+        selected, plans = agents(current, agent)
+    if plans or any(n in MANUAL for n in selected if n not in current):
         typer.echo()
         connected(selected, plans)
     finish(selected)

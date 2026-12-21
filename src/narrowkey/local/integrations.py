@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -59,8 +60,18 @@ SKILL = Path(__file__).with_name("SKILL.md")
 CODEX_BLOCK = re.compile(rb"\n?\[mcp_servers\.narrowkey\]\n(?:(?!\[)[^\n]*\n?)*")
 
 
-def label(name):
-    return LABELS.get(name, name)
+def kind(instance):
+    """An instance is a kind such as claude-code, or kind:~/folder for another config folder."""
+    return instance.split(":", 1)[0]
+
+
+def folder(instance):
+    return Path(instance.split(":", 1)[1]).expanduser() if ":" in instance else None
+
+
+def label(instance):
+    base = LABELS.get(kind(instance), instance)
+    return f"{base} ({instance.split(':', 1)[1]})" if ":" in instance else base
 
 
 def short(path):
@@ -91,12 +102,48 @@ def manual_command(name):
     return " ".join(server(name))
 
 
-def installed(name):
-    if name in MANUAL:
-        return any(Path(p).exists() for p in MANUAL[name])
-    t = TARGETS[name]
+def installed(instance):
+    if instance in MANUAL:
+        return any(Path(p).exists() for p in MANUAL[instance])
+    if folder(instance):
+        return paths(instance)[0].is_file()
+    t = TARGETS[instance]
     found = bool(t.binary and shutil.which(t.binary)) or any(Path(p).exists() for p in t.apps)
     return found or (Path.home() / t.settings).is_file()
+
+
+# Other config folders: the environment variable the agent reads, and the settings file in it.
+FOLDERS = {
+    "claude-code": ("CLAUDE_CONFIG_DIR", ".claude-*", ".claude.json"),
+    "codex": ("CODEX_HOME", ".codex-*", "config.toml"),
+}
+
+
+def instances():
+    """Every agent config, once per real settings file, in list order."""
+    found = []
+    seen = set()
+    for name in [*TARGETS, *MANUAL]:
+        candidates = [name]
+        if name in FOLDERS:
+            variable, pattern, settings = FOLDERS[name]
+            home = Path.home()
+            dirs = [os.environ.get(variable)]
+            dirs += sorted(str(d) for d in home.glob(pattern) if d.is_dir())
+            dirs += sorted(str(d) for d in home.glob(pattern + "/*") if d.is_dir())
+            for d in dirs:
+                if d and (Path(d) / settings).is_file():
+                    candidates.append(f"{name}:{short(Path(d))}")
+        for candidate in candidates:
+            if candidate in MANUAL:
+                found.append(candidate)
+                continue
+            settings_path = paths(candidate)[0]
+            key = settings_path.resolve() if settings_path.exists() else settings_path
+            if key not in seen:
+                seen.add(key)
+                found.append(candidate)
+    return found
 
 
 def narrowkey_entry(value):
@@ -172,11 +219,12 @@ def load(raw, target):
 
 
 def snippet(name, comma):
-    return '\n  "mcp": ' + json.dumps({"narrowkey": entry(name)}) + ("," if comma else "")
+    return '\n  "mcp": ' + json.dumps({"narrowkey": entry(kind(name))}) + ("," if comma else "")
 
 
 def config(data, name, replace=False):
     """Return new settings bytes, or None when the entry is current or belongs to the user."""
+    name = kind(name)
     t = TARGETS[name]
     want = entry(name)
     if name == "codex":
@@ -216,6 +264,7 @@ def config(data, name, replace=False):
 
 def unconfig(data, name, written):
     """Remove the entry setup wrote. Return None if it changed or is gone."""
+    name = kind(name)
     t = TARGETS[name]
     if name == "codex":
         current = tomllib.loads(data.decode()).get(t.section, {}).get("narrowkey")
@@ -245,34 +294,60 @@ def check():
     return names
 
 
-def manifest(name):
-    path = STATE / f"managed-{name}.json"
+def record(instance):
+    slug = re.sub(r"[^a-z0-9]+", "-", instance.lower()).strip("-")
+    return STATE / f"managed-{slug}.json"
+
+
+def manifest(instance):
+    path = record(instance)
     data = json.loads(path.read_bytes()) if path.exists() else {}
     if "entries" in data:
         return data
     # Earlier builds stored {path relative to home: sha256} for both files.
-    result = {"entries": {}, "files": {}}
+    result = {"instance": instance, "entries": {}, "files": {}}
     for relative, digest in data.items():
-        if relative == TARGETS[name].settings:
-            result["entries"]["~/" + relative] = entry(name)
+        if relative == TARGETS[kind(instance)].settings:
+            result["entries"]["~/" + relative] = entry(kind(instance))
         else:
             result["files"]["~/" + relative] = digest
     return result
 
 
-def paths(name):
+def managed():
+    """Instances that setup configured, from their records."""
+    found = []
+    for path in sorted(STATE.glob("managed-*.json")):
+        data = json.loads(path.read_bytes())
+        name = data.get("instance") or path.stem.removeprefix("managed-")
+        if kind(name) in TARGETS:
+            found.append(name)
+    return found
+
+
+def paths(instance):
+    name = kind(instance)
     t = TARGETS[name]
     root = Path.home()
-    skill = root / t.skills / "narrowkey/SKILL.md" if t.skills else None
-    return root / t.settings, skill
+    base = folder(instance)
+    if base is None:
+        settings = root / t.settings
+        skills = root / t.skills if t.skills else None
+    elif name == "claude-code":
+        settings, skills = base / ".claude.json", base / "skills"
+    else:  # Codex reads skills from ~/.agents/skills for every CODEX_HOME.
+        settings = base / Path(t.settings).name
+        skills = root / t.skills if t.skills else None
+    return settings, skills / "narrowkey/SKILL.md" if skills else None
 
 
-def plan(name):
-    """Return {path: (before, after)} for one agent. Empty when already current."""
-    path, skill = paths(name)
+def plan(instance):
+    """Return {path: (before, after)} for one agent config. Empty when already current."""
+    name = kind(instance)
+    path, skill = paths(instance)
     require(not path.is_symlink() and not (skill and skill.is_symlink()), "symlink")
     before = path.read_bytes() if path.exists() else None
-    ours = manifest(name)["entries"].get(short(path))
+    ours = manifest(instance)["entries"].get(short(path))
     current = None
     if before is not None and name != "codex":
         current = load(before, TARGETS[name])[0].get(TARGETS[name].section, {}).get("narrowkey")
@@ -285,9 +360,10 @@ def plan(name):
     return changes
 
 
-def install(name, changes):
-    tracked = manifest(name)
-    path, _ = paths(name)
+def install(instance, changes):
+    tracked = manifest(instance)
+    tracked["instance"] = instance
+    path, _ = paths(instance)
     written = []
     try:
         for dest, (original, updated) in changes.items():
@@ -295,11 +371,11 @@ def install(name, changes):
             write(dest, updated)
             written.append(dest)
             if dest == path:
-                tracked["entries"][short(dest)] = entry(name)
+                tracked["entries"][short(dest)] = entry(kind(instance))
             else:
                 tracked["files"][short(dest)] = hashlib.sha256(updated).hexdigest()
         STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
-        write(STATE / f"managed-{name}.json", dumps(tracked).encode())
+        write(record(instance), dumps(tracked).encode())
     except BaseException:
         for dest in written:
             original, updated = changes[dest]
@@ -312,36 +388,42 @@ def install(name, changes):
 
 
 def canonical(agent):
-    agent = ALIASES.get(agent, agent)
-    require(agent in LABELS, "unknown_agent")
-    return agent
+    name = ALIASES.get(kind(agent), kind(agent))
+    require(name in LABELS, "unknown_agent")
+    return name + (":" + agent.split(":", 1)[1] if ":" in agent else "")
 
 
 def remove(names=None):
     """Undo what setup added. Keep files and entries that the user changed since."""
     kept = []
-    for name in names or TARGETS:
-        record = STATE / f"managed-{name}.json"
-        if name not in TARGETS or not record.is_file():
+    for instance in managed() if names is None else names:
+        if not record(instance).is_file():
             continue
-        tracked = manifest(name)
-        path, skill = paths(name)
+        tracked = manifest(instance)
+        path, skill = paths(instance)
         written = tracked["entries"].get(short(path))
         if written is not None and path.is_file() and not path.is_symlink():
             try:
-                updated = unconfig(path.read_bytes(), name, written)
+                updated = unconfig(path.read_bytes(), instance, written)
             except Error, ValueError:
                 updated = None
             if updated is None:
                 kept.append(path)
             else:
                 write(path, updated)
-        if skill and short(skill) in tracked["files"] and skill.is_file():
+        shared = (
+            any(
+                short(skill) in manifest(other)["files"] for other in managed() if other != instance
+            )
+            if skill
+            else False
+        )
+        if skill and short(skill) in tracked["files"] and skill.is_file() and not shared:
             if hashlib.sha256(skill.read_bytes()).hexdigest() == tracked["files"][short(skill)]:
                 skill.unlink()
                 if not any(skill.parent.iterdir()):
                     skill.parent.rmdir()
             else:
                 kept.append(skill)
-        record.unlink()
+        record(instance).unlink()
     return kept

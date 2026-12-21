@@ -64,6 +64,8 @@ def broker(tmp_path, monkeypatch):
     )
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.delenv("AWS_PROFILE", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.delenv("AWS_REGION", raising=False)
     monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
     yield b
@@ -513,3 +515,40 @@ def test_clearing_an_agent_disconnects_it(broker, monkeypatch, tmp_path):
     assert "✓ Codex disconnected\n\nSetup complete" in out
     assert broker.trusted() == {"gemini"}
     assert "narrowkey" not in (tmp_path / "home/.codex/config.toml").read_text()
+
+
+def test_other_claude_config_folder_is_listed_and_configured(broker, monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    personal = home / ".claude-personal"
+    personal.mkdir(parents=True)
+    (personal / ".claude.json").write_text("{}")
+    linked = home / ".codex-t3/personal"
+    linked.mkdir(parents=True)
+    (home / ".codex").mkdir()
+    (home / ".codex/config.toml").write_text("")
+    (linked / "config.toml").symlink_to(home / ".codex/config.toml")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(personal))
+    assert integrations.instances() == [
+        "codex",
+        "claude-code",
+        "claude-code:~/.claude-personal",
+        "gemini",
+        "opencode",
+        "claude-desktop",
+        "t3-code",
+    ]
+    monkeypatch.setattr(
+        integrations, "installed", lambda name: name == "claude-code:~/.claude-personal"
+    )
+    keys(monkeypatch, ENTER, ENTER, ENTER, ENTER)
+    result, out = run(input="\n")
+    assert result.exit_code == 0, out
+    assert "✓ Claude Code (~/.claude-personal)" in out
+    assert "~/.claude-personal/.claude.json, ~/.claude-personal/skills/narrowkey/SKILL.md" in out
+    entry = json.loads((personal / ".claude.json").read_text())["mcpServers"]["narrowkey"]
+    assert entry["args"][-2:] == ["--client", "claude-code"]
+    assert (personal / "skills/narrowkey/SKILL.md").is_file()
+    assert not (home / ".claude.json").exists()
+    assert broker.trusted() == {"claude-code"}
+    assert integrations.remove() == []
+    assert json.loads((personal / ".claude.json").read_text()) == {"mcpServers": {}}
