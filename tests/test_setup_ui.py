@@ -13,8 +13,6 @@ from typer.testing import CliRunner
 from narrowkey.cli import app
 from narrowkey.local import BUILD, custody, integrations, provider, setup, ui, wizard
 from narrowkey.local.broker import Broker
-from narrowkey.local.iam import Statement
-from narrowkey.local.policy import Policy
 from narrowkey.local.presentation import describe
 from narrowkey.local.schema import Error
 from narrowkey.local.transport import admin
@@ -76,12 +74,6 @@ def broker(tmp_path, monkeypatch):
     monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
     yield b
     b.db.close()
-
-
-@pytest.fixture(autouse=True)
-def no_reviewer_key_in_shell(monkeypatch):
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.setattr(wizard, "GIVEN", {})
 
 
 def keys(monkeypatch, *presses):
@@ -233,39 +225,6 @@ def test_ctrl_c_cancels_cleanly(broker, monkeypatch):
     result, out = run()
     assert result.exit_code == 130
     assert "Cancelled." in out
-
-
-def test_ai_reviewer_policy(monkeypatch):
-    from narrowkey.local import reviewer
-
-    menus = iter([2])
-    # An unknown model is asked again.
-    answers = iter(["fake-key", "typo/model", "example/model"])
-    monkeypatch.setattr(reviewer, "catalog", lambda key: ({"vendor/decide"}, {"example/model"}))
-    monkeypatch.setattr(ui, "choose", lambda *args, **kwargs: next(menus))
-    monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: next(answers))
-    text, key = wizard.proposal(WHO["Account"], "eu-west-1")
-    policy = Policy(json.loads(text))
-    assert key == "fake-key"
-    assert policy.reviewer == {"provider": "openrouter", "model": "example/model"}
-    read = Statement.parse(
-        {
-            "actions": ["s3:GetObject"],
-            "region": "eu-west-1",
-            "resources": ["arn:aws:s3:::example-bucket/k"],
-        },
-        WHO["Account"],
-    )
-    write = Statement.parse(
-        {
-            "actions": ["s3:PutObject"],
-            "region": "eu-west-1",
-            "resources": ["arn:aws:s3:::example-bucket/k"],
-        },
-        WHO["Account"],
-    )
-    assert policy.decide(read) == "review"
-    assert policy.decide(write) == "ask"
 
 
 def test_profile_choice_offers_new_sign_in(monkeypatch, tmp_path):
@@ -958,47 +917,3 @@ def test_form_names_several_permissions_in_its_first_two_lines():
     first, second = inline.form(msg)[0].splitlines()[:2]
     assert first == "Narrowkey access request: List bucket, Get object"
     assert second == "Needs approval: s3:GetObject, arn:aws:s3:::b/data/*, ap-south-1 and 1 more"
-
-
-def test_reviewer_key_comes_from_the_shell_when_set(monkeypatch):
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-shell")
-    answers = iter(["", "n"])
-    monkeypatch.setattr(
-        typer, "prompt", lambda *a, **k: next(answers) if "[Y/n]" in a[0] else "typed"
-    )
-    assert wizard.reviewer_key() == "sk-or-shell"
-    # Asked once per setup run: a second call reuses the answer.
-    assert wizard.reviewer_key() == "sk-or-shell"
-    wizard.GIVEN.clear()
-    assert wizard.reviewer_key() == "typed"
-    wizard.GIVEN.clear()
-    monkeypatch.delenv("OPENROUTER_API_KEY")
-    assert wizard.reviewer_key() == "typed"
-
-
-def test_rerun_without_the_reviewer_key_can_skip_it(broker, monkeypatch):
-    from narrowkey.local import reviewer
-
-    monkeypatch.setattr(reviewer, "catalog", lambda key: (set(), {"example/model"}))
-    keys(monkeypatch, ENTER, DOWN, DOWN, ENTER)  # profile, then "Use an AI reviewer"
-    result, out = run("--no-agents", input="sk-or-test\nexample/model\n")
-    assert result.exit_code == 0, out
-    assert broker.key == "sk-or-test"
-    broker.invalidate(True)  # a restart signs out and forgets the key
-    wizard.GIVEN.clear()  # a new setup run
-    keys(monkeypatch, ENTER)  # "Nothing" to change
-    result, out = run(input="\n")
-    assert result.exit_code == 0, out
-    assert "OpenRouter key (Enter to skip):" in out
-    assert "! The AI reviewer has no key, so you decide each request" in out
-    assert out.index("What do you want to change?") < out.index("OpenRouter key")
-    assert "Setup complete" in out
-    assert not broker.key
-    # Switching Decisions away from the reviewer never asks for the key.
-    broker.invalidate(True)
-    wizard.GIVEN.clear()
-    keys(monkeypatch, DOWN, DOWN, ENTER, ENTER)  # Decisions, then "Ask me each time"
-    result, out = run()
-    assert result.exit_code == 0, out
-    assert "OpenRouter" not in out
-    assert broker.policy.default == "ask"

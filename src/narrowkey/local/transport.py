@@ -94,14 +94,14 @@ def admin(b, conn, source, op, data):
         if op == "status":
             return b.dispatch("status", data, source)
         if op == "policy_apply":
-            fields(data, "candidate", "key")
-            return b.owner_policy(data["candidate"], data.get("key"))
+            fields(data, "candidate")
+            return b.owner_policy(data["candidate"])
         if op == "clients":
             fields(data, "names")
             return b.set_clients(data["names"])
         if op == "uninstall":
             fields(data)
-            return b.apply({"op": "uninstall", "input": {}}, "", None)
+            return b.apply({"op": "uninstall", "input": {}}, "")
         if op == "pair":
             fields(data)
             require(not b.owner, "already_paired")
@@ -112,13 +112,11 @@ def admin(b, conn, source, op, data):
         if op == "next":
             fields(data)
             return b.challenge()
-        fields(data, "request_id nonce allow", "key versions")
+        fields(data, "request_id nonce allow", "versions")
         require(op == "answer" and type(data["allow"]) is bool)
         if data["request_id"] not in b.pending:
             return {"recorded": False, "error": "expired"}
-        b.answer(
-            data["request_id"], data["nonce"], data["allow"], data.get("key"), data.get("versions")
-        )
+        b.answer(data["request_id"], data["nonce"], data["allow"], data.get("versions"))
         return {"recorded": True}
 
 

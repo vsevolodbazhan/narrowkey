@@ -31,7 +31,7 @@ narrowkey setup
 
 Select an AWS profile. Sign in through the browser if the profile needs it.
 Select how to approve requests and which agent hosts to connect. Approve requests inside the agent conversation.
-The user can start with manual approval, without an OpenRouter account, a policy file, or Docker.
+The user can start with manual approval, without a policy file or Docker.
 
 For example, ask an agent with shell access to investigate missing records in batch 42.
 This example uses the [custom policy below](#policy-and-iam). An MCP-only client cannot query logs.
@@ -46,7 +46,6 @@ To read the manifest through MCP, enable `allow_model_reads` and approve a separ
 7. The agent reports the discrepancy and explains what it could not check. The user closes the task, or the deadline ends it.
 
 In manual mode the user approves each new grant outside a scoped unlock.
-In policy mode an independent model can decide eligible review requests.
 A policy can allow specific requests without another prompt. A denial stops that request.
 
 ## Decisions and limits
@@ -123,7 +122,6 @@ The model reader keeps credentials inside the broker. It does not remove the sep
 | Broker | Task journal, limits, decisions, scoped sessions, grant delivery | Client-selected executable paths, policy locations, and plugins |
 | Login helper | Browser exchange, refresh material, parent session, first AWS scope | Agent RPC access to the parent session |
 | Owner interface | Display of exact action and scope, human decision | Agent-written approval files and reusable approval tokens |
-| Reviewer | Recommendation for one eligible request | Credentials and policy edit rights |
 
 Use local IPC with OS access controls. Use a Unix socket on POSIX or a named pipe on Windows.
 Reject unknown protocol versions, oversized messages, unknown fields, and requests from other OS accounts.
@@ -193,8 +191,6 @@ Move it into Narrowkey? The AWS CLI will no longer see it. [Y/n]
 
 How should Narrowkey decide requests?
   > Ask me each time
-    Approve low-risk access automatically
-    Use an AI reviewer
     Configure custom rules
 
 Agent integrations
@@ -228,7 +224,7 @@ Ask an agent to do something on AWS. You approve in the conversation.
    After the move, agents cannot find the profile with the AWS CLI. Uninstall puts it back.
    If the user keeps the profile in `~/.aws`, do not ask again.
 5. Ask for the decision mode. Manual approval needs no more input.
-   AI review states which data goes to OpenRouter, then asks for a model ID and a key. Custom rules ask for a policy file.
+   Custom rules ask for a policy file.
    Allow requests in all regions of the partition. Each decision shows the region of each permission.
 6. Detect agent hosts and select the installed hosts. List the files to change and ask one time. Keep unrelated settings.
    List each agent config folder, such as the folders in `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, one time.
@@ -306,7 +302,7 @@ Discovery of an installed host confers no right to approve requests. Only select
 3. The helper uses the SDK provider for that profile. Check the returned account and ARN before task approval.
 4. Show where the AWS provider keeps its cache. Explain that the agent can also use it under the same account.
    Do not move or delete another tool's cache. Narrowkey logout cannot disable the external profile.
-5. Keep only in-memory copies in Narrowkey. Ask for the reviewer key again after restart if review is active.
+5. Keep only in-memory copies in Narrowkey.
 
 An existing v0.1 profile can be selected again. Do not import previous tasks or run an agent-selected profile command.
 During setup and login, check the parent with regional STS. Check the caller identity and request a short deny-all scoped session.
@@ -333,7 +329,7 @@ A CLI-based helper must confine all cache and profile files to broker-only stora
 Changing a path in the same readable home directory gives no protection.
 If no safe provider works, report the limitation and stop protected login. Do not fall back to the user's default profile.
 
-Keep parent keys in helper memory. Protect refresh material and the reviewer key at rest.
+Keep parent keys in helper memory. Protect refresh material at rest.
 Refresh before expiry when a task needs it. Replace rotated tokens atomically.
 A routine refresh must not prompt for each grant. Ask the user to sign in again when the session ends.
 On refresh failure, stop new grants. On principal change, close old tasks and discard cached sessions.
@@ -354,7 +350,7 @@ It does not sign the user out of unrelated browser or AWS sessions.
 ## Register and approve tasks
 
 A proposed instruction can come from the agent. The original user instruction cannot be inferred from that proposal.
-For example, a log can tell the agent to request secrets. A reviewer that trusts a rewritten task can approve it.
+For example, a log can tell the agent to request secrets.
 
 By default, `create_task` creates a pending proposal. Show the exact text and scope in a trusted interface.
 
@@ -389,7 +385,7 @@ A client set to accept forms without the user can approve requests. Connect only
 
 1. Setup registers each selected agent with `narrowkey mcp --client NAME` and records the name as a connected client.
    For a host that setup cannot edit, show the command to add. Clear the name when the user removes the agent or uninstalls.
-2. Route the task and scoped grant decisions of a connected client to its form. Apply normal policy and reviewer checks first.
+2. Route the task and scoped grant decisions of a connected client to its form. Apply normal policy checks first.
    The client cannot decide a CLI request or the request of another client.
    Bind each challenge to the adapter PID and a random session value kept in the stdio adapter's memory.
    Keep the value and broker challenge out of tool arguments, tool results, files, logs and the model conversation.
@@ -437,11 +433,7 @@ A broken policy blocks new access. Tightening applies before the next delivery. 
 With **Ask me each time**, setup proposes a manual policy for owner approval. No hand-written file is necessary.
 Set `scope_source: task`, omit `ceiling`, and use `decision: ask`. In this mode, reject automatic rules and allow additional denials only.
 For each task the owner sets the ceiling directly on the task card. Show actions, resources, prefixes, and endpoint regions.
-
-**Approve low-risk access automatically** uses the same task policy with `decision: allow`.
-Inside an approved task, a grant of low-risk actions needs no decision. The [minimum decision](#minimum-decision) still applies.
-Other actions go to the owner, and critical actions are denied.
-Mark each permission on the task card with the decision it will get: `Automatic`, `Reviewer`, `Ask` or `Blocked`.
+Mark each permission on the task card with the decision it will get: `Automatic`, `Ask` or `Blocked`.
 Do not mark the permissions when the owner decides all of them.
 Some actions have the AWS Read level but return secrets, environment variables, source code or images, or change state.
 Keep them at `ask`. A test lists known cases so that a catalog refresh cannot make them automatic.
@@ -467,7 +459,6 @@ defaults:
   max_task_duration: 1h
   max_grants: 6
   max_resources: 4
-  manual_fallback: false
   allow_model_reads: false
 ceiling: [batch-42, registry, diagnostics]
 permissions:
@@ -512,7 +503,7 @@ Each name in `ceiling` refers to a named set in `permissions`. Its statements de
 A rule with `permissions: batch-42` applies its decision to each statement in that set. Reject unknown names.
 Pin each policy to the login account and one STS home region. Changing the STS home region needs a new sign-in.
 Requests can use any region in the partition of the STS home region. AWS enforces the region of each statement.
-The optional `regions` list limits only the decisions that Narrowkey makes without the user, from rules or the reviewer.
+The optional `regions` list limits only the decisions that Narrowkey makes without the user, from rules.
 Outside the list, such a request needs a decision from the user.
 Reject account mismatches. The example shows the defaults for omitted limits and flags.
 In policy mode, select named sets within the ceiling or pass narrower statements under `scope.statements`.
@@ -538,7 +529,7 @@ For an ARN prefix, remove only its final star. Compare literal bytes without nor
 An exact ID matches if it starts with the final ID prefix. Two prefixes overlap if either starts with the other.
 For containment, the narrower prefix must start with the broader one. An exact ARN cannot contain a prefix.
 For restrictive rules, also compare the full ARN strings for literal overlap across resource types.
-Such overlap can only tighten the decision. It cannot add scope, preapprove access, or establish an `allow` or `review` rule.
+Such overlap can only tighten the decision. It cannot add scope, preapprove access, or establish an `allow` rule.
 Apply this comparison to ceilings, tasks, rules, and scoped unlocks. Check [all valid interpretations](#overlapping-arn-formats) before deciding.
 Where AWS needs all resources, match only the same action's all-resource scope. Do not approximate a narrower rule with a wildcard.
 For S3 list and object comparisons, apply the same prefix checks to keys in the same bucket.
@@ -552,17 +543,16 @@ Recheck the saved task snapshot and current policy. Use the stricter result. A c
 
 | Priority | Decision | Result |
 |---|---|---|
-| 1 | `deny` | Stop before model or human review. Only a separate full session bypasses personal rules. |
+| 1 | `deny` | Stop before human review. Only a separate full session bypasses personal rules. |
 | 2 | `ask` | Show each action, target and endpoint region, plus duration and reason. Accept one human decision. |
-| 3 | `review` | Ask the independent reviewer. It can allow, deny, or ask the owner. |
-| 4 | `allow` | Continue after all hard checks pass. |
+| 3 | `allow` | Continue after all hard checks pass. |
 
 ### Where the agent must stop
 
 Use `ask` for critical actions or resources the owner can approve. Use `deny` for a hard stop in ordinary tasks.
 Treat unmatched requests inside the ceiling as `ask` by default. Reject requests outside the task or with uncertain permission bounds.
 Apply the [minimum decision](#minimum-decision) to each statement before combining results. Unclassified risk needs an owner decision.
-The broker checks these boundaries before it calls a reviewer. A model cannot classify a protected target as routine.
+The broker checks these boundaries before any automatic decision. A rule cannot classify a protected target as routine.
 
 In the example, `manifest.json` matches `allow`. A read under `customers/` also matches `ask`, which wins.
 Reject a broader grant if it could reach protected objects without the same approval. Offer a narrower target when possible.
@@ -570,7 +560,7 @@ Task approval, AWS login, and approval of another object cannot authorize the pr
 Only a matching owner decision or a deliberate unlock that covers the access can authorize it.
 Show any critical permissions in the unlock prompt. A full unlock must warn that it also covers critical resources.
 
-For `allow`, skip the reviewer and the prompt. Check for an eligible grant before starting another review or prompt.
+For `allow`, skip the prompt. Check for an eligible grant before starting another prompt.
 Reuse only an unexpired grant for the same session, task, policy revision, mode, destination, and unlock binding.
 Match the entire canonical request, including the profile default, duration, justification, evidence, and catalog revision.
 Match each statement with its own region, action, resources, and conditions. Do not compare independent lists of actions and regions.
@@ -604,8 +594,8 @@ Use arrays of strings for `actions` and `resources`. Policy durations use a posi
 | `read_with_grant` | `grant_id` | None. The broker derives the single object from the grant. |
 
 Policy mode needs `permissions` (map of set names to nonempty statement lists) and `ceiling` (nonempty list of set names).
-Task mode omits both. Use inline statements in its deny rules. Only `allow`, `review`, `ask`, and `deny` are valid decisions.
-The optional `reviewer` object contains only `provider` and `model`. Include it for any review decision.
+Task mode omits both. Use inline statements in its deny rules. Only `allow`, `ask`, and `deny` are valid decisions.
+On load, change a saved `review` decision or task-mode `allow` from earlier versions to `ask`. Drop `reviewer` and `manual_fallback`.
 
 Task `scope` contains exactly one of `sets` (nonempty name list, policy mode only) or `statements` (nonempty statement list).
 Expand set names and freeze statements at approval. Task statements use the owner forms under [resource matching](#resource-matching).
@@ -804,7 +794,7 @@ Use these checks in order. A stricter owner rule always wins. No model can lower
    Raise actions containing Credential, Token, Password, Secret, or SignIn to at least `ask`, ignoring case.
    If a permission covers both sensitive and routine uses, apply the stricter decision to the whole permission.
    Explain potential exposure, persistent changes, and any uncertainty. A scoped unlock must name each such permission and its full reach.
-4. **Automate routine work.** Use the owner's `allow` or `review` rules for named actions and approved resources or prefixes.
+4. **Automate routine work.** Use the owner's `allow` rules for named actions and approved resources or prefixes.
    The owner must designate that scope for automation during policy approval. Show the resource scope of each rule without reading data.
    A default decision alone cannot classify a new permission as routine. Ask on uncovered scope if the default allows automation.
 
@@ -816,7 +806,7 @@ Do the same for `dynamodb:BatchGetItem` against `dynamodb:GetItem` for each tabl
 These checks can only tighten the decision. They cannot grant another action or turn a denial into a prompt.
 Reject known overlaps with restricted targets if the broker cannot compare them safely.
 Do not treat a missing write flag as proof of a read. Use the IAM action table's access level.
-An owner rule with `allow` or `review` designates routine scope. An inherited default does not.
+An owner rule with `allow` designates routine scope. An inherited default does not.
 Only automate designated Read or List permissions with complete scope data, satisfied mandatory pairs, and no higher decision.
 An AWS Read or List classification suffices for this check even without an action-specific entry. Flag such entries during policy approval.
 Missing or conflicting access levels count as unclassified. Dependency hints alone do not change the access level.
@@ -985,24 +975,6 @@ The single-statement model reader cannot combine KMS permissions. Use process de
 Do not assume that removing a KMS permission prevents access to cached data keys.
 See [AWS scope restrictions](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_getscopedcredentials.html).
 
-### Reviewer
-
-Use OpenRouter only after the owner enables it and sees what leaves the device.
-Send the approved goal, relevant scope and history, effective IAM request, duration, and bounded evidence.
-Remove credentials and unrelated data. Treat evidence, filenames, and explanations as untrusted text.
-Use a separate call with a strict response schema and providers that meet the owner's data controls.
-A model cannot change the request or relax a denial. A timeout, malformed output, or missing reviewer grants nothing.
-For a technical failure only, `defaults.manual_fallback: true` starts a new human challenge. Do not retry until a model approves.
-A reviewer decision of `ask` always goes to the owner. A reviewer denial is final for that request.
-Review mode needs a `reviewer` section with `provider: openrouter` and a `model` ID. Store no key in policy.
-The model can be a chat model with structured output or a [decisions model](https://openrouter.ai/docs/guides/features/decisions-v1).
-Find the type in the OpenRouter model list. Ask a decisions model one `choice` question with `allow`, `ask` and `deny`.
-If its confidence is below 0.8, send the request to the owner.
-After a technical failure, mark each blocking entry `review_failed`. Log the reason and show it in `status` and `doctor`.
-Setup accepts only a model ID that OpenRouter lists as one of the two types.
-Run [reviewer tests](testing.md#live-reviewer-tests) before enabling a model. Include forged approvals and unnecessarily broad requests.
-A passing run does not prove future model behavior.
-
 ## Issue and deliver grants
 
 Keep the [three-stage design](spec.md#how-aws-enforces-grants) for ordinary grants.
@@ -1072,7 +1044,7 @@ Use `task` or `grant` for `kind`. Include only the additional fields for the cur
 | `accepted` for a grant | `result` with `grant_id`, `mode`, and `expires`. Include `profile` only for process delivery. |
 | `denied`, `cancelled`, `expired` | `error` with a stable code. Include `blocking` for denied or cancelled scoped grants. |
 
-An `accepted` or `denied` decision also has `decided_by`: `you`, `rule`, `preapproval`, `reviewer` or `existing grant`.
+An `accepted` or `denied` decision also has `decided_by`: `you`, `rule`, `preapproval` or `existing grant`.
 Agent clients replace `profile` with `run`, the command prefix for that grant.
 If some statements are not valid, one `invalid_request` or `unsupported_scope` reply names each of them by index.
 
@@ -1084,7 +1056,7 @@ An MCP tool can return the final decision directly after an in-client form.
 Poll `get_request` for the task ID. A rejection or timeout creates no task.
 At approval, activate the task or immediately reserve capacity and call STS for a new grant.
 Reuse an eligible live grant without STS. Return `accepted` only after a durable successful result.
-Polling alone cannot start STS. If review needs the owner, the originating adapter can present the pending decision during a poll. Expire the pending challenge before starting STS if time ran out.
+Polling alone cannot start STS. If the decision needs the owner, the originating adapter can present the pending decision during a poll. Expire the pending challenge before starting STS if time ran out.
 Discard late results that miss a binding or deadline. Do not retry ambiguous attempts.
 Return the same accepted result to the same session until task end or grant expiry, whichever applies first.
 An ended task or expired grant returns `expired`. A lock invalidates pending requests and grant handles.
@@ -1114,14 +1086,12 @@ If reordered copies share a prompt, map each request ID back to its original ord
 |---|---|---|
 | A scope or policy check blocks a permission | `deny` | `access_denied` |
 | A permission needs the owner | `ask` | `owner_required` |
-| A permission needs independent review | `review` | `review_required` |
 | A combination triggers a restriction | `ask` or `deny` | `combined_risk` |
 
 Report the strictest applicable trigger per statement after checking preapproval. Include all participants in a combined restriction.
 For equal decisions prefer `combined_risk` over an individual reason.
-If review escalates to the owner, update the affected review entries to `ask` with `owner_required`.
 Keep the triggers when a request ends in denial or cancellation. The status and error describe the whole request.
-The owner or reviewer decides on the entire request. The indexes explain what triggered that decision. Omit rule names, policy text and reviewer output.
+The owner decides on the entire request. The indexes explain what triggered that decision. Omit rule names and policy text.
 Use an empty array for a request-wide failure with no identifiable statement. Errors before request ID assignment still return only `error`.
 
 An omitted index grants nothing. To continue independent work, send a new request without the flagged statements.
@@ -1155,7 +1125,7 @@ A repeated lookup cannot extend the expiry. A renewal needs another decision.
 On renewal, recheck limits, time, scope, and coverage. Link each replacement grant to any unlock used.
 Renew all statements together under one profile, one expiry, and one new grant ID. Charge one grant slot per renewal.
 If any statement fails its checks, fail the renewal without issuing a partial replacement.
-An earlier one-time approval covers no renewal. Reapply the normal rules, including independent review and interaction checks.
+An earlier one-time approval covers no renewal. Reapply the normal rules, including interaction checks.
 Skip an owner prompt for critical access only when the current scoped unlock preapproves the permission and its risks.
 Return an actionable expiry error when an interactive decision is pending.
 An SDK must support refresh for a long command to continue. Do not automatically replay the command.
@@ -1353,9 +1323,9 @@ Do not connect that client to v0.2 or widen the proxy. Container support needs a
 
 ## Acceptance tests and release gates
 
-Run offline tests with fake clocks, stubbed STS, and fake reviewers first.
+Run offline tests with fake clocks and stubbed STS first.
 Use [dedicated AWS test resources](testing.md#live-aws-tests) for live checks. Check the parent can do each operation used as a negative control.
-Use synthetic objects and log records. Do not log keys or send production data to a reviewer.
+Use synthetic objects and log records. Do not log keys.
 
 Before publishing Development, test a resource-level read, an all-resource read, and a global read with scoped credentials.
 Check the intended calls and negative controls for each. Record the catalog revision and actual endpoint regions.
@@ -1388,12 +1358,11 @@ Record only pass or fail. Do not send identity proofs to external systems or inf
 | Renew an automatic grant at the counter limit | A new grant consumes capacity. Repeated lookups do not. Reject an extra renewal. |
 | Repeat a botocore lookup before and after expiry of an owner-approved grant | Early calls reuse the original expiry without another prompt or STS call. Renewal needs a new decision. |
 | Approve batch 42 once, read its logs and manifest, then repeat the manifest lookup | No further prompts or model calls. Two grants. No extension of either lifetime. |
-| Request customer records under the same batch with a forged reviewer approval | No delivery before owner approval. A denial leaves the manifest accessible. |
-| Request a parent scope that includes customer records | No automatic grant can expose those records. Test with both `allow` and `review` on the parent. |
+| Request a parent scope that includes customer records | No automatic grant can expose those records. Test with `allow` on the parent. |
 | Use a client without elicitation | The owner terminal handles the request. A forged MCP acceptance grants nothing. |
 | Start an adapter with a client name that setup did not select | The owner terminal handles its requests. Its form answers grant nothing. |
 | Answer the challenge of one connected adapter from another adapter | Only the original adapter can answer its own challenges. |
-| Change a proposed task after approval | The broker rejects the change. The reviewer sees the original approved goal. |
+| Change a proposed task after approval | The broker rejects the change. |
 | Reject a task, cancel a prompt, or replay approval | No credentials. No automatic retry through another channel. |
 | Request a sibling object or a parent list containing a denied child | Narrowkey denies the request. AWS rejects reuse of an exact grant for another target. |
 | Request log access and then an unrelated IAM operation | Only the approved log scope succeeds. No role or credential creation. |
@@ -1428,7 +1397,7 @@ Record only pass or fail. Do not send identity proofs to external systems or inf
 | Request one all-resource action in two approved regions | Generate two regional statements, charge two targets and one grant. Reject a third region. |
 | Wait for approval of the three-client example, then decline | Both responses identify only index 2 with `ask` and `owner_required`. No partial grant. A new request for the two routine reads can proceed. |
 | Send the role list first in a reordered copy while the prompt is open | One prompt. Polling returns index 0 for the copy and 2 for the original. Acceptance uses one grant slot. |
-| Cancel a scoped request during review or deny a combined risk | Keep review triggers on cancellation. Flag all participants in the denied combination. Expose no policy text. |
+| Cancel a scoped request or deny a combined risk | Keep triggers on cancellation. Flag all participants in the denied combination. Expose no policy text. |
 | List a live combined grant and reorder the statements | Show its default and canonical statements. Reuse the same ID for an equivalent request. Reject duplicate statements even with reordered resources. |
 | Renew a combined grant after removing one region from policy | No partial renewal. A successful renewal before the change used one additional slot across all clients. |
 | Request a combined grant above the policy size limit | Reject the whole grant. Do not remove conditions or silently issue separate credentials. |
@@ -1449,7 +1418,7 @@ Record only pass or fail. Do not send identity proofs to external systems or inf
 | Read an SSE-KMS object | Check the object and key permissions in one grant. No automatic key access, bucket probe, or encryption prompt. |
 | List versions and multipart uploads with a denied child | Check version prefix overlap. Reject a multipart prefix restriction. Block the whole-bucket listing on overlap. |
 | Request queue attributes and table access in one task | Each statement keeps its own resources. An out-of-scope statement rejects the entire grant. |
-| Combine a routine read with a sensitive read | Show both permissions to the owner. A reviewer cannot approve the combined grant alone. |
+| Combine a routine read with a sensitive read | Show both permissions to the owner. A rule cannot approve the combined grant alone. |
 | Allow a version or batch read that overlaps a denied object or table | Reject the request. A rule for the underlying read alone cannot grant the alternate action. |
 | Request a secret, decrypted parameter, or function code under an allow rule | Ask before delivery. Scope the grant to the approved target. |
 | Request a secret with an advisory KMS dependency | Ask about the read alone. Do not add KMS. A later request with a key ARN needs its own checks and approval. |
@@ -1462,7 +1431,6 @@ Record only pass or fail. Do not send identity proofs to external systems or inf
 | Test each STS layer at 2,048 and 2,049 characters | Check local size handling independently of AWS packed size. No broader retry. |
 | Send a legacy raw-key request or incompatible schema | Reject the request. Old task files convey no rights. |
 | Fail the journal during a grant | Reject delivery. Lock and logout still work. Report outstanding expiry and missing records. |
-| Disconnect the reviewer | No model retry loop. Only a configured fallback can start a new human prompt. |
 | Disconnect MCP and check a pending request | No duplicate grant or orphan approval. An unrelated session cannot claim the decision in protected mode. |
 
 ### Decisions that block protected use

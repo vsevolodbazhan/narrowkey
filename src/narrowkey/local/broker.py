@@ -11,10 +11,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from . import BUILD, provider, reviewer
+from . import BUILD, provider
 from . import catalog as source
 from .iam import Statement, catalog, compatible, document, regions, version_targets
-from .policy import Policy, contained, grant_input, strictest
+from .policy import Policy, contained, grant_input, migrate, strictest
 from .schema import (
     Error,
     checked,
@@ -41,16 +41,6 @@ RISKS = (
     "ARNs can belong to others. Writes may incur costs or persist. Invocation can run code "
     "with another role. Keys may be copied until expiry. Model reads disclose data to the model."
 )
-
-
-def reviewer_input(payload):
-    raw = dumps(payload)
-    # Omit likely credentials, including session material pasted into agent evidence.
-    return re.sub(
-        r"(?:A(?:KI|SI)A[A-Z0-9]{16}|sk-[A-Za-z0-9_-]{12,}|[A-Za-z0-9+/=_-]{40,})",
-        "[redacted]",
-        raw,
-    )
 
 
 def dependencies(statements):
@@ -161,16 +151,19 @@ class Broker:
         self.windows = {}
         self.login: dict[str, Any] | None = None
         self.locked = False
-        self.key = None
         self.revision = 0
         self.stopping = False
         self.prompts = {}
         self.refresh_error = ""
-        self.reviewer_error = ""
         self.shutdown_after = 0.0
         self.restoring = False
         self.restore_failed = (0.0, "")
         raw = self.get("policy")
+        if raw and (migrated := migrate(raw)) != raw:
+            # Earlier versions saved automatic modes that no longer exist. Ask instead.
+            self.put("policy", migrated)
+            self.log("policy_migrated", digest=hashlib.sha256(dumps(migrated).encode()).hexdigest())
+            raw = migrated
         self._policy = Policy(raw) if raw else None
         self.log("restart")
         self.started = time.monotonic()
@@ -250,7 +243,6 @@ class Broker:
             self.requests.clear()
             self.tasks.clear()
             self.login = None
-            self.key = None
             self.locked = False
 
     def disconnect(self):
@@ -417,7 +409,7 @@ class Broker:
             return {"waiting": True}
         return self.status(rid)
 
-    def answer(self, rid, nonce, allow, key=None, versions=None, *, channel="owner"):
+    def answer(self, rid, nonce, allow, versions=None, *, channel="owner"):
         self.expire()
         require(rid in self.pending, "expired")
         c = self.pending[rid]
@@ -450,7 +442,7 @@ class Broker:
             threading.Thread(target=self.refresh, args=(rid,), daemon=True).start()
             return
         self.log("approve", c["input"].get("task_id", ""), request_id=rid, kind=c["op"])
-        self.finish(rid, key)
+        self.finish(rid)
         for k in copies:
             if k in self.pending:
                 if self.requests[rid]["status"] == "accepted":
@@ -494,11 +486,11 @@ class Broker:
             c["input"].update(digest=digest, changed=len(changed), actions=len(entries))
             self.requests[rid]["expires"] = iso(c["end"])
 
-    def finish(self, rid, key=None):
+    def finish(self, rid):
         c = self.pending.pop(rid)
         try:
             require(c["revision"] == self.revision and time.time() < c["end"], "expired")
-            result = self.apply(c, rid, key)
+            result = self.apply(c, rid)
         except Exception as exc:
             if isinstance(exc, Error) and str(exc) == "identity_changed":
                 self.invalidate(True)
@@ -513,7 +505,7 @@ class Broker:
             "result": result,
         }
 
-    def apply(self, c, rid, key):
+    def apply(self, c, rid):
         op = c["op"]
         data = c["input"]
         if op == "refresh":
@@ -527,19 +519,16 @@ class Broker:
             return {"catalog": catalog()[0]}
         if op == "policy":
             candidate = c["candidate"]
-            require(not candidate.reviewer or key or self.key, "reviewer_offline")
             self.log("policy", digest=hashlib.sha256(dumps(data).encode()).hexdigest())
             self.put("policy", data)
             self.invalidate()
             previous = self.policy if self._policy else None
             self._policy = candidate
-            self.key = (key or self.key) if candidate.reviewer else None
             for task in self.tasks.values():
                 if (
                     previous is None
                     or candidate.manual != previous.manual
                     or candidate.account != previous.account
-                    or candidate.reviewer != previous.reviewer
                     or (task.destination == "model" and not candidate.model)
                     or not all(candidate.inside(s) for s in task.bounds)
                 ):
@@ -612,11 +601,7 @@ class Broker:
                 if task.snapshot:
                     dec = strictest([dec, task.snapshot.decide(st, covered)])
                 if dec != "allow":
-                    reason = {
-                        "ask": "owner_required",
-                        "review": "review_required",
-                        "deny": "policy_denied",
-                    }[dec]
+                    reason = {"ask": "owner_required", "deny": "policy_denied"}[dec]
                     c["blocking"].append(
                         {
                             "index": i,
@@ -654,60 +639,6 @@ class Broker:
                 return
         if decision == "allow":
             self.finish(rid)
-        elif decision == "review":
-            c["stage"] = "review"
-            threading.Thread(target=self.review, args=(rid,), daemon=True).start()
-
-    def review(self, rid):
-        with self.mutex:
-            if rid not in self.pending:
-                return
-            c = self.pending[rid]
-            task = c["task"]
-            history = task.used
-            payload = {
-                "task": task.info(),
-                "request": c["input"],
-                "document": document(c["statements"]),
-                "prior": [
-                    entry
-                    for row in self.db.execute(
-                        "SELECT entry FROM events WHERE task=? ORDER BY id DESC LIMIT 100",
-                        (task.id,),
-                    )
-                    if (entry := json.loads(row[0]))["event"] in ("reserve", "denied")
-                ],
-            }
-            key = self.key
-            model = self.policy.reviewer["model"]
-            fallback = self.policy.fallback
-        failure = ""
-        try:
-            require(key, "review_failed", "no OpenRouter key; run narrowkey setup")
-            decision = reviewer.decide(key, model, reviewer_input(payload))
-        except Exception as exc:
-            failure = (exc.detail or str(exc)) if isinstance(exc, Error) else type(exc).__name__
-            decision = "ask" if fallback else "deny"
-        with self.mutex:
-            self.expire()
-            if rid not in self.pending:
-                return
-            # A failed review must not look like an ordinary owner question.
-            self.reviewer_error = failure
-            if failure:
-                self.log("review_failed", task.id, request_id=rid, reason=failure)
-            if decision in ("allow", "deny"):
-                c["by"] = "reviewer"
-            if decision == "deny" or history != task.used:
-                self.reject(rid, "denied")
-            elif decision == "ask":
-                for item in c["blocking"]:
-                    item.update(
-                        decision="ask", reason="review_failed" if failure else "owner_required"
-                    )
-                self.queue(rid, c)
-            else:
-                self.finish(rid)
 
     def issue(self, c, rid):
         task = c["task"]
@@ -976,7 +907,7 @@ class Broker:
             self.restore_failed = (0.0, "")
         return who
 
-    def owner_policy(self, text, key):
+    def owner_policy(self, text):
         raw = parse(text, True)
         candidate = Policy(raw)
         require(
@@ -985,12 +916,9 @@ class Broker:
             and candidate.home == self.login["home"],
             "identity_mismatch",
         )
-        require(not candidate.reviewer or key or self.key, "reviewer_key_required")
         if self._policy and self.policy.raw == raw:
-            if key:
-                self.key = key
             return {"applied": False}
-        return self.apply({"op": "policy", "input": raw, "candidate": candidate}, "", key)
+        return self.apply({"op": "policy", "input": raw, "candidate": candidate}, "")
 
     def set_clients(self, names):
         require(
@@ -1044,10 +972,8 @@ class Broker:
                     "saved_principal": saved.get("principal"),
                     "home": saved.get("home") or (self._policy and self.policy.home),
                     "clients": sorted(self.trusted()),
-                    "reviewer_key": bool(self.key),
                     "catalog": catalog()[0],
                     "refresh_error": self.refresh_error,
-                    "reviewer_error": self.reviewer_error,
                     "actions": len(catalog()[1]),
                 }
             if op == "get_request":

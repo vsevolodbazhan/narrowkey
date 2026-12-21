@@ -24,11 +24,7 @@ def when(value):
 
 
 def policy_mode(policy):
-    if policy.get("reviewer"):
-        return "AI reviewer (" + literal(policy["reviewer"]["model"]) + ")"
     if policy.get("scope_source") == "task":
-        if policy.get("defaults", {}).get("decision") == "allow":
-            return "Approve low-risk access automatically"
         return "Ask me each time"
     return "Custom rules"
 
@@ -42,7 +38,7 @@ class Decision:
 
 
 WIDTH = 11
-MARKS = {"allow": "Automatic", "review": "Reviewer", "ask": "Ask", "deny": "Blocked"}
+MARKS = {"allow": "Automatic", "ask": "Ask", "deny": "Blocked"}
 
 
 def human(action):
@@ -192,8 +188,6 @@ def describe(message, inline=False):
         raise ValueError("Unknown approval type")
     if task.get("destination") == "model":
         notes.append("This sends object contents to the model.")
-    if message.get("reviewer_notice"):
-        notes.append(message["reviewer_notice"])
     if not inline and message.get("pid"):
         source = message.get("client_name")
         add(

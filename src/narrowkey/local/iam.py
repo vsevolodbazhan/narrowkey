@@ -17,7 +17,7 @@ LIST = {"s3:ListBucket", "s3:ListBucketVersions"}
 READ = {"s3:GetObject", "s3:GetObjectVersion"}
 GROUP = "logs:FilterLogEvents"
 EXCLUDED = {"memorydb", "quick", "quicksight", "cloudsearch"}
-DECISIONS = ("allow", "review", "ask", "deny")
+DECISIONS = ("allow", "ask", "deny")
 BLOCK = {
     "iam:PassRole",
     "iam:CreateAccessKey",

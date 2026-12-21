@@ -85,45 +85,6 @@ def profile_choice():
     return names[index], found[names[index]].get("region")
 
 
-GIVEN = {}
-
-
-def reviewer_key(optional=False):
-    """Ask once per setup run. A restart clears the key, and Decisions may need it again.
-    With optional, an empty answer returns "" so setup can go on without the reviewer."""
-    if "key" in GIVEN:
-        return GIVEN["key"]
-    typer.echo("  OpenRouter receives the task goal, scope, request and evidence.")
-    found = os.environ.get("OPENROUTER_API_KEY", "").strip()
-    if found and ui.confirm("Use OPENROUTER_API_KEY from your shell?", default=True):
-        GIVEN["key"] = found
-        return found
-    label = "  OpenRouter key (Enter to skip)" if optional else "  OpenRouter key"
-    key = typer.prompt(label, hide_input=True, default="" if optional else None, show_default=False)
-    if key.strip():
-        GIVEN["key"] = key.strip()
-    return key.strip()
-
-
-def reviewer_model(key):
-    """Ask until OpenRouter lists the model as a chat model with structured output or a
-    decisions model. If OpenRouter cannot be reached, accept the name as typed."""
-    from . import reviewer
-
-    try:
-        decisions, chat = reviewer.catalog(key)
-    except Error as exc:
-        ui.warn(f"Could not check the model: {exc.detail}")
-        return typer.prompt("  OpenRouter model")
-    while True:
-        model = typer.prompt("  OpenRouter model").strip()
-        if model in decisions or model in chat:
-            return model
-        ui.warn(
-            "OpenRouter has no chat model with structured output or decisions model by that name."
-        )
-
-
 def policy_file(account, home):
     while True:
         path = Path(typer.prompt("  Policy file")).expanduser()
@@ -132,7 +93,7 @@ def policy_file(account, home):
             text = path.read_text()
             policy = Policy(parse(text, True))
             require(policy.account == account and policy.home == home, "identity_mismatch")
-            return text, reviewer_key() if policy.reviewer else None
+            return text
         except (Error, ValueError, OSError) as exc:
             reason = (
                 "It must match this account and region." if str(exc) == "identity_mismatch" else ""
@@ -141,17 +102,12 @@ def policy_file(account, home):
 
 
 def proposal(account, home):
-    """Return (policy text, reviewer key or None)."""
+    """Return the policy text to apply."""
     mode = ui.choose(
         "How should Narrowkey decide requests?",
-        [
-            "Ask me each time",
-            "Approve low-risk access automatically",
-            "Use an AI reviewer",
-            "Configure custom rules",
-        ],
+        ["Ask me each time", "Configure custom rules"],
     )
-    if mode == 3:
+    if mode == 1:
         return policy_file(account, home)
     data = {
         "version": 2,
@@ -160,13 +116,5 @@ def proposal(account, home):
         "sts_region": home,
         "defaults": {"decision": "ask"},
     }
-    key = None
-    if mode == 1:
-        data["defaults"] = {"decision": "allow"}
-    if mode == 2:
-        key = reviewer_key()
-        model = reviewer_model(key)
-        data["reviewer"] = {"provider": "openrouter", "model": model}
-        data["defaults"] = {"decision": "review", "manual_fallback": True}
     Policy(data)
-    return dumps(data), key
+    return dumps(data)

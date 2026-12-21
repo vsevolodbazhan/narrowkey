@@ -11,6 +11,26 @@ def strictest(values):
     return max(values, key=DECISIONS.index)
 
 
+def migrate(raw):
+    """Return a saved policy without removed automatic modes. Each becomes ask."""
+    if not isinstance(raw, dict):
+        return raw
+    raw = {k: v for k, v in raw.items() if k != "reviewer"}
+    defaults = {k: v for k, v in raw.get("defaults", {}).items() if k != "manual_fallback"}
+    if defaults.get("decision") == "review" or (
+        raw.get("scope_source") == "task" and defaults.get("decision") == "allow"
+    ):
+        defaults["decision"] = "ask"
+    if "defaults" in raw:
+        raw["defaults"] = defaults
+    if isinstance(raw.get("rules"), list):
+        raw["rules"] = [
+            {**r, "decision": "ask"} if isinstance(r, dict) and r.get("decision") == "review" else r
+            for r in raw["rules"]
+        ]
+    return raw
+
+
 def contained(scope, st):
     return any(bound.covers(st) for bound in scope)
 
@@ -20,7 +40,7 @@ class Policy:
         fields(
             checked(data),
             "version account sts_region scope_source defaults",
-            "regions ceiling permissions rules reviewer",
+            "regions ceiling permissions rules",
         )
         self.raw = data
         self.account = data["account"]
@@ -30,7 +50,7 @@ class Policy:
         self.partition = regions()[self.home]
         # Requests may use any region in the partition. The user sees the region in each
         # decision and AWS enforces it per statement. A region list limits only decisions
-        # that Narrowkey makes without asking: rules and the AI reviewer.
+        # that Narrowkey makes without asking: policy rules.
         every = {r for r, p in regions().items() if p == self.partition}
         self.regions = set(strings(data["regions"])) if "regions" in data else every
         require(self.regions <= every, detail="regions must share the partition of sts_region")
@@ -38,8 +58,7 @@ class Policy:
         fields(
             d,
             "decision",
-            "max_grants max_resources max_grant_duration max_task_duration "
-            "manual_fallback allow_model_reads",
+            "max_grants max_resources max_grant_duration max_task_duration allow_model_reads",
         )
         self.default = d["decision"]
         require(self.default in DECISIONS)
@@ -48,16 +67,12 @@ class Policy:
         self.duration = seconds(d.get("max_task_duration", "1h"), 86400)
         self.ttl = seconds(d.get("max_grant_duration", "5m"), 300)
         self.model = d.get("allow_model_reads", False)
-        self.fallback = d.get("manual_fallback", False)
-        require(type(self.model) is bool and type(self.fallback) is bool)
+        require(type(self.model) is bool)
         self.manual = data["scope_source"] == "task"
         self.sets = {}
         self.ceiling = ()
         if self.manual:
-            require(
-                self.default in ("ask", "review", "allow")
-                and not {"permissions", "ceiling"}.intersection(data)
-            )
+            require(self.default == "ask" and not {"permissions", "ceiling"}.intersection(data))
         else:
             require(data["scope_source"] == "policy" and isinstance(data.get("permissions"), dict))
             self.sets = {k: self.expand({"statements": v}) for k, v in data["permissions"].items()}
@@ -75,13 +90,6 @@ class Policy:
                     {"statements": [{k: v for k, v in rule.items() if k != "decision"}]}
                 )
             self.rules.extend((s, dec) for s in group)
-        self.reviewer = data.get("reviewer")
-        if self.reviewer is not None or "review" in [self.default, *(d for _, d in self.rules)]:
-            fields(self.reviewer, "provider model")
-            require(
-                self.reviewer["provider"] == "openrouter"
-                and isinstance(self.reviewer["model"], str)
-            )
 
     def expand(self, scope):
         if "sets" in scope:
@@ -108,14 +116,8 @@ class Policy:
         choices = [st.risk()]
         for part in parts or [st]:
             hits = [d for rule, d in self.rules if rule.covers(part)]
-            # A review default sends eligible reads to the reviewer. Risk keeps others at ask.
-            # In task mode, allow means: low-risk actions inside the approved task need no one.
-            # The risk floor above still sends other actions to the owner or denies them.
-            if self.default == "review" or (self.manual and self.default == "allow"):
-                fallback = self.default
-            else:
-                fallback = strictest(["ask", self.default])
-            choices.append(strictest(hits) if hits else fallback)
+            # Without a matching rule, the owner decides. Risk keeps others at ask or deny.
+            choices.append(strictest(hits) if hits else strictest(["ask", self.default]))
             for rule, d in self.rules:
                 if d in ("ask", "deny") and any(
                     rule.overlaps(x) for x in (part, *part.equivalents())

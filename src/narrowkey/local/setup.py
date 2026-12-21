@@ -15,7 +15,7 @@ from .iam import regions
 from .integrations import LABELS, MANUAL
 from .presentation import describe, literal, policy_mode, role
 from .provider import clean_env
-from .schema import Error, dumps, require
+from .schema import Error, require
 from .transport import STATE, connect, owner, request, rpc
 
 # Tests run a disposable service under another label and home directory.
@@ -248,8 +248,6 @@ def overview(info, policy, rows=(), warnings=()):
     notes: list[str] = list(warnings)
     if info.get("build") != BUILD:
         notes.append("A newer version is installed. Run narrowkey setup to restart.")
-    if info.get("reviewer_error"):
-        notes.append(f"The AI reviewer failed, so you decide: {info['reviewer_error']}")
     if notes:
         typer.echo()
     for note in notes:
@@ -278,8 +276,7 @@ def choose_profile():
 
 
 def decisions(account, home):
-    candidate, key = wizard.proposal(account, home)
-    owner("policy_apply", candidate=candidate, **({"key": key} if key else {}))
+    owner("policy_apply", candidate=wizard.proposal(account, home))
 
 
 def configured(clients):
@@ -477,24 +474,10 @@ def rerun(info, policy, agent, skip, shown):
         decisions(who["Account"], home)
     elif choice == 3:
         selected, plans = agents(current, agent)
-    if choice != 2:
-        restore_reviewer_key()
     if plans or any(n in MANUAL for n in selected if n not in current):
         typer.echo()
         connected(selected, plans)
     finish(selected)
-
-
-def restore_reviewer_key():
-    """A restart forgets the key. Ask after the menu, so a Decisions change comes first."""
-    policy = safe_policy()
-    if not policy.get("reviewer") or rpc("status").get("reviewer_key"):
-        return
-    typer.echo()
-    if key := wizard.reviewer_key(optional=True):
-        owner("policy_apply", candidate=dumps(policy), key=key)
-    else:
-        ui.warn("The AI reviewer has no key, so you decide each request until you add one.")
 
 
 def setup(agent, skip):
@@ -566,8 +549,6 @@ def decide():
                     a: typer.prompt(f"  {a} ({label})")
                     for a, label in msg["versions_required"].items()
                 }
-            if allow and msg["operation"] == "policy" and "reviewer" in msg["request"]:
-                answer["key"] = wizard.reviewer_key()
             if not request(sock, "answer", answer).get("recorded"):
                 typer.echo("  The request expired before your decision.")
 

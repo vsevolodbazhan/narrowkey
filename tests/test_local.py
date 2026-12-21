@@ -14,9 +14,9 @@ from typer.testing import CliRunner
 
 from narrowkey.aws import Session
 from narrowkey.cli import app
-from narrowkey.local import broker, client, provider, reviewer, transport
+from narrowkey.local import broker, client, provider, transport
 from narrowkey.local.iam import Statement, catalog, document
-from narrowkey.local.policy import Policy, grant_input
+from narrowkey.local.policy import Policy, grant_input, migrate
 from narrowkey.local.presentation import describe
 from narrowkey.local.schema import Error, parse
 
@@ -63,7 +63,7 @@ def local(tmp_path, monkeypatch):
     b.owner = True
     b.owner_tty = "pts/9"
     assert b.sign_in("test", HOME, False) == IDENTITY
-    assert b.owner_policy(YAML, None)["applied"] is True
+    assert b.owner_policy(YAML)["applied"] is True
     yield b
     b.db.close()
 
@@ -500,40 +500,6 @@ def test_overlong_session_rejected(local, monkeypatch):
     assert not b.grants
 
 
-def test_fake_reviewer_failure(local, monkeypatch):
-    import openai
-
-    b = local
-    raw = parse(YAML, True)
-    raw["reviewer"] = {"provider": "openrouter", "model": "test"}
-    raw["rules"][1]["decision"] = "review"
-    b.dispatch("policy_apply", {"candidate": json.dumps(raw)}, PEER)
-    with b.mutex:
-        msg = b.challenge()
-        b.answer(msg["request_id"], msg["nonce"], True, key="placeholder")
-    tid = task(b)
-    done = threading.Event()
-    original = b.review
-
-    def run(rid):
-        try:
-            original(rid)
-        finally:
-            done.set()
-
-    def offline(**kwargs):
-        raise TimeoutError
-
-    monkeypatch.setattr(b, "review", run)
-    monkeypatch.setattr(openai, "OpenAI", offline)
-    monkeypatch.setattr(reviewer, "kind", lambda key, model: "chat")
-    result = b.dispatch("request_access", {**REGISTRY, "task_id": tid}, PEER)
-    assert done.wait(5)
-    assert b.status(result["request_id"])["status"] == "denied"
-    assert not b.grants
-    assert "TimeoutError" in b.reviewer_error
-
-
 def test_s3_child_protections():
     data = parse(YAML, True)
     bound = {
@@ -949,7 +915,7 @@ def test_errors_tell_the_agent_how_to_fix_the_request(local):
     assert transport.reply(caught.value)["detail"] == caught.value.detail
 
 
-def test_any_region_in_manual_mode_and_limits_only_automatic_decisions():
+def test_any_region_in_manual_mode():
     manual = Policy(
         {
             "version": 2,
@@ -966,20 +932,6 @@ def test_any_region_in_manual_mode_and_limits_only_automatic_decisions():
     assert manual.inside(far)
     assert manual.decide(far) == "ask"
     assert manual.expand({"statements": [far.wire(True)]})
-    reviewed = Policy(
-        {
-            **manual.raw,
-            "defaults": {"decision": "review"},
-            "reviewer": {"provider": "openrouter", "model": "m"},
-        }
-    )
-    near = Statement.parse(
-        {"actions": ["s3:ListAllMyBuckets"], "region": "us-east-1", "resources": ["*"]}, ACCOUNT
-    )
-    assert reviewed.decide(near) == "review"
-    assert reviewed.decide(far) == "ask"
-    unlimited = Policy({k: v for k, v in reviewed.raw.items() if k != "regions"})
-    assert unlimited.decide(far) == "review"
 
 
 @pytest.mark.parametrize("resources", [[], ["*"]])
@@ -1077,7 +1029,7 @@ def ask_each_time(b):
         "sts_region": HOME,
         "defaults": {"decision": "ask"},
     }
-    assert b.owner_policy(json.dumps(manual), None)["applied"] is True
+    assert b.owner_policy(json.dumps(manual))["applied"] is True
     return b
 
 
@@ -1115,70 +1067,6 @@ def test_denial_says_who_decided(local):
     assert respond(b, False)["decided_by"] == "you"
     routine = {**COMBINED, "task_id": tid, "statements": COMBINED["statements"][:2]}
     assert b.dispatch("request_access", routine, PEER)["decided_by"] == "rule"
-
-
-def decisions_reply(choice, confidence):
-    return {"answers": {"decision": {"type": "choice", "choice": choice, "confidence": confidence}}}
-
-
-@pytest.mark.parametrize(
-    ("answer", "expected"),
-    [
-        (decisions_reply("allow", 0.95), "allow"),
-        (decisions_reply("deny", 0.9), "deny"),
-        (decisions_reply("allow", 0.5), "ask"),
-        ({"answers": {"decision": {"type": "refusal"}}}, None),
-    ],
-)
-def test_decisions_model_reviews_with_one_choice(monkeypatch, answer, expected):
-    sent = []
-
-    def call(key, path, body=None):
-        sent.append((path, body))
-        return answer
-
-    monkeypatch.setattr(reviewer, "call", call)
-    monkeypatch.setattr(reviewer, "kind", lambda key, model: "decisions")
-    if expected is None:
-        with pytest.raises(Error, match="review_failed"):
-            reviewer.decide("k", "vendor/decide", "request")
-        return
-    assert reviewer.decide("k", "vendor/decide", "request") == expected
-    path, body = sent[0]
-    assert path == "/decisions"
-    assert body["state"] == "request"
-    assert body["provider"] == {"data_collection": "deny"}
-    assert set(body["questions"]["decision"]["criteria"]) == {"allow", "ask", "deny"}
-
-
-def test_failed_review_tells_the_owner_why(local, monkeypatch):
-    b = local
-    raw = parse(YAML, True)
-    raw["reviewer"] = {"provider": "openrouter", "model": "vendor/decide"}
-    raw["rules"][1]["decision"] = "review"
-    raw["defaults"]["manual_fallback"] = True
-    b.dispatch("policy_apply", {"candidate": json.dumps(raw)}, PEER)
-    with b.mutex:
-        msg = b.challenge()
-        b.answer(msg["request_id"], msg["nonce"], True, key="placeholder")
-    tid = task(b)
-
-    def broken(key, model, text):
-        raise Error("review_failed", "OpenRouter 400: not a chat model")
-
-    monkeypatch.setattr(reviewer, "decide", broken)
-    monkeypatch.setattr(threading, "Thread", lambda target, args, daemon: Immediate(target, args))
-    result = b.dispatch("request_access", {**REGISTRY, "task_id": tid}, PEER)
-    assert result["blocking"][0]["reason"] == "review_failed"
-    assert b.dispatch("status", {}, PEER)["reviewer_error"] == "OpenRouter 400: not a chat model"
-
-
-class Immediate:
-    def __init__(self, target, args):
-        self.target, self.args = target, args
-
-    def start(self):
-        self.target(*self.args)
 
 
 def test_task_can_allow_one_level_listings_at_any_depth(local):
@@ -1248,35 +1136,53 @@ def test_secret_bearing_reads_are_never_automatic(action):
     assert Statement(HOME, action, ()).risk() != "allow"
 
 
-def test_low_risk_mode_marks_each_permission_on_the_task_form(local):
-    b = local
-    automatic = {
+@pytest.mark.parametrize(
+    ("saved", "expected"),
+    [
+        (
+            {"scope_source": "task", "defaults": {"decision": "allow"}},
+            {"scope_source": "task", "defaults": {"decision": "ask"}},
+        ),
+        (
+            {
+                "scope_source": "task",
+                "defaults": {"decision": "review", "manual_fallback": True},
+                "reviewer": {"provider": "openrouter", "model": "m"},
+            },
+            {"scope_source": "task", "defaults": {"decision": "ask"}},
+        ),
+        (
+            {
+                "scope_source": "policy",
+                "defaults": {"decision": "allow"},
+                "rules": [{"permissions": "x", "decision": "review"}],
+            },
+            {
+                "scope_source": "policy",
+                "defaults": {"decision": "allow"},
+                "rules": [{"permissions": "x", "decision": "ask"}],
+            },
+        ),
+    ],
+)
+def test_saved_policies_with_removed_modes_ask_instead(saved, expected):
+    base = {"version": 2, "account": ACCOUNT, "sts_region": HOME}
+    assert migrate({**base, **saved}) == {**base, **expected}
+
+
+def test_service_starts_with_a_removed_mode_in_its_saved_policy(tmp_path):
+    first = broker.Broker(tmp_path / "test.sqlite")
+    old = {
         "version": 2,
         "scope_source": "task",
         "account": ACCOUNT,
         "sts_region": HOME,
-        "defaults": {"decision": "allow"},
+        "defaults": {"decision": "review", "manual_fallback": True},
+        "reviewer": {"provider": "openrouter", "model": "m"},
     }
-    assert b.owner_policy(json.dumps(automatic), None)["applied"] is True
-    describe_instances = {"actions": ["ec2:DescribeInstances"], "region": HOME, "resources": ["*"]}
-    secret = {
-        "actions": ["secretsmanager:GetSecretValue"],
-        "region": HOME,
-        "resources": [f"arn:aws:secretsmanager:{HOME}:{ACCOUNT}:secret:db-AbCdEf"],
-    }
-    goal = {"goal": "Check the hosts", "scope": {"statements": [describe_instances, secret]}}
-    b.dispatch("create_task", goal, PEER)
-    with b.mutex:
-        msg = b.challenge()
-    assert msg["decisions"] == ["allow", "ask"]
-    body = describe(msg).body
-    assert "Automatic  ec2:DescribeInstances" in body
-    assert "Ask        secretsmanager:GetSecretValue" in body
-    with b.mutex:
-        b.answer(msg["request_id"], msg["nonce"], True)
-    tid = b.status(msg["request_id"])["result"]["task_id"]
-    base = {"task_id": tid, "seconds": 60, "justification": "j", "evidence": "e", "region": HOME}
-    granted = b.dispatch("request_access", {**base, **describe_instances}, PEER)
-    assert granted["status"] == "accepted"
-    assert granted["decided_by"] == "rule"
-    assert b.dispatch("request_access", {**base, **secret}, PEER)["status"] == "pending"
+    first.put("policy", old)
+    first.db.close()
+    restarted = broker.Broker(tmp_path / "test.sqlite")
+    assert restarted.policy.default == "ask"
+    assert restarted.get("policy")["defaults"] == {"decision": "ask"}
+    restarted.db.close()

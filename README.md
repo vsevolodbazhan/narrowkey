@@ -35,7 +35,7 @@ Narrowkey sits between your AWS identity and a sandboxed agent. Instead of start
 
 1. **You set the outer boundary.** You register a task with allowed S3 prefixes, a fixed deadline, and optional grant limits.
 2. **The agent requests access as it works.** When the agent needs to list a prefix or read a file, it asks Narrowkey and explains why.
-3. **Policy decides.** Depending on your rules for that path, Narrowkey allows the request, denies it, asks you to confirm in your terminal, or asks an independent reviewer model to judge whether the request fits the task.
+3. **Policy decides.** Depending on your rules for that path, Narrowkey allows the request, denies it, or asks you to confirm.
 4. **AWS enforces the grant.** Approved grants are read-only or list-only, cover only that exact object or prefix, and expire within five minutes. Narrowkey hands the agent only those short-lived scoped credentials, and the agent reads S3 directly with its normal tools.
 5. **Everything is logged.** Narrowkey records every grant attempt and refusal locally, and lets you close a task immediately to block further access.
 
@@ -46,8 +46,8 @@ Suppose you ask an AI agent to find why yesterday's ETL job (run 42) is missing 
 With Narrowkey, you set a boundary—read and list under `events/`, `events/secret/` blocked, a 30-minute deadline, and a limit of a few grants—and start the agent with **no AWS credentials**.
 
 1. While reading job logs, the agent sees a reference to `events/run-42/manifest.json` and asks Narrowkey for 60 seconds of read access to that single file, explaining why.
-2. Narrowkey checks your rules and sends the request, the original task, and prior grants to an independent AI reviewer.
-3. The reviewer approves the narrow request (or escalates to your terminal if unsure). Narrowkey gets a 60-second AWS credential scoped to that one file and hands it to the agent, which reads the file directly from S3.
+2. Narrowkey checks your rules and asks you to approve the request, showing the file, the duration and the agent's reason.
+3. You approve the narrow request. Narrowkey gets a 60-second AWS credential scoped to that one file and hands it to the agent, which reads the file directly from S3.
 4. Next, the agent asks to list `events/run-42/` to spot the missing files. If a prompt injection or bad guess makes it ask for `events/secret/` or the whole bucket, Narrowkey blocks it immediately—and AWS itself enforces that no grant can read outside its path, write, or delete.
 5. Every attempt and refusal is logged locally. When the investigation finishes, you close the task to stop any further access.
 
@@ -71,5 +71,5 @@ All technical documentation lives in `docs/` (written in ASD-STE100 Simplified T
 
 - [Setup and usage](docs/usage.md) — host configuration, policies, tasks, sandboxed agent runs, MCP tools, audit logs, and closing tasks.
 - [Technical specification](docs/spec.md) — scope discovery, decision rules, three-stage AWS STS scoping, sandbox boundaries, emergency revocation, and acceptance criteria.
-- [Development and testing](docs/testing.md) — offline test suite, commit checks, CI, live AWS enforcement tests, and live reviewer model checks.
+- [Development and testing](docs/testing.md) — offline test suite, commit checks, CI, and live AWS enforcement tests.
 - [Releases](docs/releasing.md) — versioning, release pull requests, and publishing to PyPI.

@@ -12,7 +12,7 @@ import typer
 from typer.core import TyperCommand
 
 from narrowkey import __version__
-from narrowkey.local import client, custody, integrations, setup, transport, ui, wizard
+from narrowkey.local import client, custody, integrations, setup, transport, ui
 from narrowkey.local.broker import TRUST_NOTE
 from narrowkey.local.schema import Error, parse, reply, require
 from narrowkey.local.transport import rpc
@@ -253,10 +253,7 @@ def apply_policy(text):
         return
     if not ui.confirm("Apply this policy? New rules close tasks they no longer cover."):
         raise typer.Exit(1)
-    key = None
-    if "reviewer" in parse(text, True) and not rpc("status").get("reviewer_key"):
-        key = wizard.reviewer_key()
-    show(transport.owner("policy_apply", candidate=text, **({"key": key} if key else {})))
+    show(transport.owner("policy_apply", candidate=text))
 
 
 @command
@@ -294,7 +291,6 @@ REASONS = {
     "invalid_profile": "Use letters, digits and . _ - for the profile name.",
     "provider_failed": "AWS sign-in failed. Check the profile, then try again.",
     "identity_mismatch": "The policy must match your AWS account and region.",
-    "reviewer_key_required": "The AI reviewer needs an OpenRouter key.",
     "service_unavailable": "Narrowkey did not start. Run narrowkey doctor for details.",
     "service_start_failed": "Could not start the Narrowkey service. Run narrowkey doctor.",
     "no_service_manager": "Start narrowkey serve in another terminal, then run setup again.",
