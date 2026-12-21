@@ -43,7 +43,6 @@ With Narrowkey, you set a boundary—read and list under `events/`, `events/secr
 5. Every attempt and refusal is logged locally. When the investigation finishes, you close the task to stop any further access.
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#0066CC", "primaryTextColor": "#F8F9FB", "primaryBorderColor": "#1A1A2E", "lineColor": "#FF6B35", "actorBkg": "#0066CC", "actorBorder": "#1A1A2E", "actorTextColor": "#F8F9FB", "actorLineColor": "#0066CC", "signalColor": "#FF6B35", "signalTextColor": "#1A1A2E"}}}%%
 sequenceDiagram
     participant User
     participant Agent
