@@ -451,7 +451,10 @@ def rerun(info, policy, agent, skip, shown):
         offer_new_agents(configured(info.get("clients")), agent, skip)
         return
     if policy.get("reviewer") and not info.get("reviewer_key"):
-        owner("policy_apply", candidate=dumps(policy), key=wizard.reviewer_key())
+        if key := wizard.reviewer_key(optional=True):
+            owner("policy_apply", candidate=dumps(policy), key=key)
+        else:
+            ui.warn("The AI reviewer has no key, so you decide each request until you add one.")
     clients = info.get("clients") or []
     if not shown:
         summary(who, home, policy, clients)

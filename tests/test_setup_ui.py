@@ -974,3 +974,22 @@ def test_reviewer_key_comes_from_the_shell_when_set(monkeypatch):
     wizard.GIVEN.clear()
     monkeypatch.delenv("OPENROUTER_API_KEY")
     assert wizard.reviewer_key() == "typed"
+
+
+def test_rerun_without_the_reviewer_key_can_skip_it(broker, monkeypatch):
+    from narrowkey.local import reviewer
+
+    monkeypatch.setattr(reviewer, "catalog", lambda key: (set(), {"example/model"}))
+    keys(monkeypatch, ENTER, DOWN, ENTER)  # profile, then "Use an AI reviewer"
+    result, out = run("--no-agents", input="sk-or-test\nexample/model\n")
+    assert result.exit_code == 0, out
+    assert broker.key == "sk-or-test"
+    broker.invalidate(True)  # a restart signs out and forgets the key
+    wizard.GIVEN.clear()  # a new setup run
+    keys(monkeypatch, ENTER)  # "Nothing" to change
+    result, out = run("--no-agents", input="\n")
+    assert result.exit_code == 0, out
+    assert "OpenRouter key (Enter to skip):" in out
+    assert "! The AI reviewer has no key, so you decide each request" in out
+    assert "Setup complete" in out
+    assert not broker.key
