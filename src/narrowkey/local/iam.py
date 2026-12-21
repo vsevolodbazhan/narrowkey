@@ -1,0 +1,405 @@
+"""Compile a finite set of IAM permissions. Owner prefix filters never become grant wildcards."""
+
+import re
+from dataclasses import dataclass, replace
+from functools import lru_cache
+
+import botocore.session
+
+from narrowkey.policy import Target
+
+from . import catalog as source
+from .schema import dumps, fields, require, strings
+
+UNSUPPORTED = "unsupported_scope"
+LIST = {"s3:ListBucket", "s3:ListBucketVersions"}
+READ = {"s3:GetObject", "s3:GetObjectVersion"}
+GROUP = "logs:FilterLogEvents"
+EXCLUDED = {"memorydb", "quick", "quicksight", "cloudsearch"}
+DECISIONS = ("allow", "review", "ask", "deny")
+BLOCK = {
+    "iam:PassRole",
+    "iam:CreateAccessKey",
+    "sts:GetScopedCredentials",
+    "ssm:SendCommand",
+    "ssm:StartSession",
+    "ecs:ExecuteCommand",
+    "ec2-instance-connect:SendSSHPublicKey",
+    "lambda:UpdateFunctionCode",
+    "codebuild:StartBuild",
+    "batch:SubmitJob",
+    "glue:StartJobRun",
+    "ec2:RunInstances",
+    "lambda:CreateFunction",
+    "lambda:UpdateFunctionConfiguration",
+    "ecs:RunTask",
+    "ecr:GetAuthorizationToken",
+    "ecr-public:GetAuthorizationToken",
+    "codeartifact:GetAuthorizationToken",
+    "sts:GetServiceBearerToken",
+    "redshift:GetClusterCredentials",
+    "redshift:GetClusterCredentialsWithIAM",
+    "iam:CreateServiceSpecificCredential",
+    "iam:ResetServiceSpecificCredential",
+    "iam:CreateLoginProfile",
+    "iam:UploadSSHPublicKey",
+    "iam:UploadSigningCertificate",
+    "iam:CreateServiceLinkedRole",
+    "s3:GetDataAccess",
+    "s3express:CreateSession",
+    "lambda:PublishLayerVersion",
+    "ssm:StartAutomationExecution",
+    "ssm:CreateAssociation",
+    "ecs:RegisterTaskDefinition",
+    "glue:UpdateJob",
+    "codebuild:UpdateProject",
+    "states:UpdateStateMachine",
+    "ec2:ModifyInstanceAttribute",
+    "ec2:CreateFleet",
+    "ec2:RequestSpotInstances",
+    "cloudformation:CreateStack",
+    "cloudformation:UpdateStack",
+    "cloudformation:ExecuteChangeSet",
+    "sagemaker:CreatePresignedDomainUrl",
+    "sagemaker:CreatePresignedNotebookInstanceUrl",
+    "sso:GetRoleCredentials",
+    "cognito-identity:GetOpenIdToken",
+    "cognito-identity:GetOpenIdTokenForDeveloperIdentity",
+    "ec2-instance-connect:SendSerialConsoleSSHPublicKey",
+    "iam:UpdateLoginProfile",
+}
+SENSITIVE = {
+    "ssm:GetParameter",
+    "ssm:GetParameters",
+    "ssm:GetParametersByPath",
+    "lambda:GetFunction",
+    "lambda:GetFunctionConfiguration",
+    "kms:Decrypt",
+    "kms:GenerateDataKey",
+    "rds-db:connect",
+    "lambda:InvokeFunction",
+    "states:StartExecution",
+}
+VARIABLE = re.compile(r"\$\{([^}]+)\}")
+
+
+@lru_cache
+def catalog():
+    path = source.ACTIVE if source.ACTIVE.exists() else source.BASELINE
+    return source.inspect_snapshot(path.read_bytes())
+
+
+@lru_cache
+def regions():
+    session = botocore.session.get_session()
+    return {
+        r: part
+        for part in session.get_available_partitions()
+        for r in session.get_available_regions("sts", partition_name=part)
+    }
+
+
+def matches(template, arn, region, account):
+    pieces = VARIABLE.split(template)
+    expr = re.escape(pieces[0])
+    for i in range(1, len(pieces), 2):
+        name = pieces[i]
+        fixed = {
+            "Partition": regions()[region],
+            "Region": region,
+            "Account": account,
+            "AccountId": account,
+        }
+        if name in fixed:
+            expr += re.escape(fixed[name])
+        elif name == "TableName" and ":dynamodb:" in template:
+            expr += r"[A-Za-z0-9_.-]+"
+        elif name in ("LogGroupName", "LogStreamName"):
+            expr += r"[^:]+"
+        elif name == "BucketName":
+            expr += r"[a-z0-9.-]{3,63}"
+        else:
+            expr += r"[^:/]+" if i < len(pieces) - 2 else r".+"
+        expr += re.escape(pieces[i + 1])
+    return re.fullmatch(expr, arn) is not None
+
+
+def encompasses(bound, target):
+    return bound == target or (bound.endswith("*") and target.startswith(bound[:-1]))
+
+
+@dataclass(frozen=True, order=True)
+class Statement:
+    region: str
+    action: str
+    resources: tuple[str, ...]
+    prefix: str = ""
+    generated: tuple[str, ...] = ()
+
+    @classmethod
+    def parse(cls, raw, account, *, grant=False):
+        fields(raw, "region actions resources", "prefix generated_resources")
+        actions = strings(raw["actions"])
+        require(len(actions) == 1)
+        action = actions[0]
+        region = raw["region"]
+        require(region in regions(), UNSUPPORTED)
+        svc = action.partition(":")[0]
+        require(svc not in EXCLUDED and action in catalog()[1], UNSUPPORTED)
+        if svc in {"iam", "route53", "cloudfront", "organizations"}:
+            require(
+                region
+                == {
+                    "aws": "us-east-1",
+                    "aws-cn": "cn-northwest-1",
+                    "aws-us-gov": "us-gov-west-1",
+                }.get(regions()[region]),
+                UNSUPPORTED,
+            )
+        targets = tuple(sorted(strings(raw["resources"], True)))
+        generated = (
+            tuple(sorted(strings(raw["generated_resources"])))
+            if "generated_resources" in raw
+            else ()
+        )
+        prefix = raw.get("prefix", "")
+        require(("prefix" in raw) == (action in LIST) and isinstance(prefix, str))
+        entry = catalog()[1][action]
+        formats = entry[1]
+        if not formats:
+            require(
+                len(entry) == 5 and targets == (() if grant else ("*",)) and not generated,
+                UNSUPPORTED,
+            )
+            return cls(region, action, ())
+        require((targets or generated) and "UNRESOLVED" not in formats, UNSUPPORTED)
+        if generated:
+            require(
+                action == "ec2:CreateVolume"
+                and generated == (f"arn:{regions()[region]}:ec2:{region}:{account}:volume/*",),
+                UNSUPPORTED,
+            )
+        if action == "ec2:CreateVolume" and grant:
+            require(generated, UNSUPPORTED)
+        for arn in targets:
+            require(
+                arn.isascii() and arn.isprintable() and "?" not in arn and "${" not in arn,
+                UNSUPPORTED,
+            )
+            parts = arn.split(":", 5)
+            require(
+                len(parts) == 6
+                and parts[0] == "arn"
+                and parts[1] == regions()[region]
+                and parts[3] in ("", region)
+                and parts[4] in ("", account),
+                UNSUPPORTED,
+            )
+            if svc == "neptune-db":
+                require(
+                    arn.endswith("/*")
+                    and re.fullmatch(r"[A-Za-z0-9-]+/\*", parts[5])
+                    and any(matches(f, arn, region, account) for f in formats),
+                    UNSUPPORTED,
+                )
+                continue
+            if action == GROUP:
+                require(arn.endswith(":*"), UNSUPPORTED)
+                arn = arn[:-2]
+            wildcard = arn.endswith("*")
+            require("*" not in arn.removesuffix("*") and not (grant and wildcard), UNSUPPORTED)
+            literal = arn[:-1] + "X" if wildcard else arn
+            valid = [f for f in formats if matches(f, literal, region, account)]
+            require(valid, UNSUPPORTED)
+            if wildcard:
+                require(len(valid) == 1 and valid[0].endswith("}") and action != GROUP, UNSUPPORTED)
+                body = arn.split(":", 5)[5]
+                require(
+                    re.split("[:/]", body)[-1] != "*"
+                    or len(re.split("[:/]", body)) >= 3
+                    or svc == "s3",
+                    UNSUPPORTED,
+                )
+            if action == "ec2:CreateVolume":
+                require(bool(generated) and ":snapshot/" in arn and not wildcard, UNSUPPORTED)
+            if action in READ | LIST | {"s3:ListBucketMultipartUploads"}:
+                require(arn.startswith(f"arn:{regions()[region]}:s3:::"), UNSUPPORTED)
+                bucket, _, key = parts[5].partition("/")
+                if action in READ or prefix:
+                    Target(
+                        bucket=bucket,
+                        path=key.removesuffix("*") if action in READ else prefix,
+                        kind="prefix" if wildcard or prefix else "object",
+                    )
+                else:
+                    require(not key and not wildcard, UNSUPPORTED)
+        return cls(region, action, targets, prefix, generated)
+
+    @property
+    def targets(self):
+        return self.resources + self.generated or ("*",)
+
+    def wire(self, owner=False):
+        obj = {"actions": [self.action], "region": self.region, "resources": list(self.resources)}
+        if owner and self.targets == ("*",):
+            obj["resources"] = ["*"]
+        if self.prefix:
+            obj["prefix"] = self.prefix
+        if self.generated:
+            obj["generated_resources"] = list(self.generated)
+        return obj
+
+    def covers(self, other):
+        if (self.region, self.action, self.generated) != (
+            other.region,
+            other.action,
+            other.generated,
+        ):
+            return False
+        if self.prefix and not other.prefix.startswith(self.prefix):
+            return False
+        formats = catalog()[1][self.action][1]
+        for target in other.resources:
+            if target in self.resources:
+                continue
+            parents = [p for p in self.resources if encompasses(p, target)]
+            if not parents:
+                return False
+            account = target.split(":")[4]
+            for fmt in formats:
+                if matches(
+                    fmt, target[:-1] + "X" if target.endswith("*") else target, self.region, account
+                ) and not any(matches(fmt, p[:-1] + "X", self.region, account) for p in parents):
+                    return False
+        return True
+
+    def overlaps(self, other):
+        if self.action != other.action:
+            return False
+        if self.prefix and not (
+            self.prefix.startswith(other.prefix) or other.prefix.startswith(self.prefix)
+        ):
+            return False
+        return any(
+            (self.region == other.region or (a != "*" and not a.split(":")[3]))
+            and (encompasses(a, b) or encompasses(b, a))
+            for a in self.targets
+            for b in other.targets
+        )
+
+    def risk(self):
+        entry = catalog()[1][self.action]
+        level = entry[3] if len(entry) > 3 else ""
+        if (
+            self.action in BLOCK
+            or (
+                self.action.startswith("sts:")
+                and self.action
+                not in {
+                    "sts:GetCallerIdentity",
+                    "sts:GetAccessKeyInfo",
+                    "sts:DecodeAuthorizationMessage",
+                }
+            )
+            or entry[0] == "IsTaggingOnly"
+            or level == "Tagging"
+            or entry[0] == "IsPermissionManagement"
+            or level.lower() == "permissions management"
+            or re.search(
+                r":(Get|Create|Issue|Generate).*"
+                r"(Credentials?|AuthToken|SessionToken|BearerToken|AccessKey)$",
+                self.action,
+            )
+        ):
+            return "deny"
+        if (
+            entry[0]
+            or level not in ("Read", "List")
+            or self.action in SENSITIVE
+            or re.search("credential|token|password|secret|signin", self.action, re.I)
+        ):
+            return "ask"
+        return "allow"
+
+    def equivalents(self):
+        if self.action in LIST | {"s3:ListBucketMultipartUploads"}:
+            for act in READ:
+                yield Statement(
+                    self.region, act, tuple(f"{t}/{self.prefix}*" for t in self.targets)
+                )
+        if self.action == GROUP:
+            yield Statement(
+                self.region,
+                "logs:GetLogEvents",
+                tuple(t[:-1] + "log-stream:*" for t in self.targets),
+            )
+        for a, b in [
+            ("s3:GetObjectVersion", "s3:GetObject"),
+            ("dynamodb:BatchGetItem", "dynamodb:GetItem"),
+        ]:
+            if self.action == a:
+                yield replace(self, action=b)
+
+
+def document(statements, sts_region=None):
+    items = []
+    for st in statements:
+        conditions = {"StringEquals": {"aws:RequestedRegion": st.region}}
+        if st.prefix:
+            conditions["StringLike"] = {"s3:prefix": st.prefix + "*"}
+        items.append(
+            {
+                "Effect": "Allow",
+                "Action": st.action,
+                "Resource": list(st.targets),
+                "Condition": conditions,
+            }
+        )
+    require(items, UNSUPPORTED)
+    if sts_region:
+        items.append(
+            {
+                "Effect": "Allow",
+                "Action": "sts:GetScopedCredentials",
+                "Resource": "*",
+                "Condition": {"StringEquals": {"aws:RequestedRegion": sts_region}},
+            }
+        )
+    doc = dumps({"Version": "2012-10-17", "Statement": items})
+    require(len(doc) <= 2048, "policy_too_large")
+    return doc
+
+
+def version_targets(bounds):
+    targets = {}
+    for st in bounds:
+        service = st.action.partition(":")[0]
+        if service not in {"neptune-db", "es"}:
+            continue
+        for arn in st.targets:
+            require(arn != "*" and ("*" not in arn or service == "neptune-db"), UNSUPPORTED)
+            targets[arn] = (
+                "Neptune engine (e.g. 1.2.0.0)"
+                if service == "neptune-db"
+                else "Engine and software (e.g. OpenSearch 3.7 R20260929)"
+            )
+    return targets
+
+
+def compatible(arn, value):
+    if arn.split(":")[2] == "neptune-db":
+        return bool(re.fullmatch(r"\d+\.\d+\.\d+\.\d+", value)) and tuple(
+            map(int, value.split("."))
+        ) >= (1, 2, 0, 0)
+    match = re.fullmatch(r"(OpenSearch|Elasticsearch) (\d+)\.(\d+)(?:\.\d+)? R(\d{8})", value)
+    if not match:
+        return False
+    engine, major, minor, release = match.groups()
+    version = (int(major), int(minor))
+    minimum = 20260929
+    if engine == "Elasticsearch":
+        if version < (6, 2):
+            minimum = 20260626
+        elif version < (7, 9):
+            minimum = 20260720
+    return int(release) >= minimum

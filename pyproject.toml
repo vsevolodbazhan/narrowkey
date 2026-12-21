@@ -19,9 +19,11 @@ classifiers = [
 dependencies = [
     "boto3>=1.45.5",
     "botocore[crt]>=1.45.5",
+    "click>=8.1",
     "mcp>=2.4.0",
     "openai>=3.74.1",
     "pydantic>=2.14.4",
+    "pyyaml>=6.0.2",
     "typer>=0.29.5",
 ]
 

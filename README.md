@@ -14,6 +14,15 @@
 ![Security](https://img.shields.io/badge/security-bandit-FF6B35)
 ![License](https://img.shields.io/badge/license-Apache--2.0-1A1A2E)
 
+**Local Development preview** — In this checkout, start with the [local broker guide](docs/development.md).
+The preview supports CLI, SDK and MCP clients. Choose an AWS profile with only the permissions you need.
+Apps running as you can use your AWS profile directly or interfere with approvals.
+The [v0.2 specification](docs/spec-v0.2.md) describes the design and release checks.
+
+## Released Docker workflow (v0.1)
+
+The instructions below apply to `narrowkey==0.1.*`.
+
 Narrowkey gives AI agents short-lived, narrow read access to Amazon S3—without handing them broad AWS credentials up front.
 
 ## Why Narrowkey exists

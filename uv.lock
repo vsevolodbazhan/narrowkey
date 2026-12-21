@@ -458,9 +458,11 @@ source = { editable = "." }
 dependencies = [
     { name = "boto3" },
     { name = "botocore", extra = ["crt"] },
+    { name = "click" },
     { name = "mcp" },
     { name = "openai" },
     { name = "pydantic" },
+    { name = "pyyaml" },
     { name = "typer" },
 ]
 
@@ -479,9 +481,11 @@ dev = [
 requires-dist = [
     { name = "boto3", specifier = ">=1.45.5" },
     { name = "botocore", extras = ["crt"], specifier = ">=1.45.5" },
+    { name = "click", specifier = ">=8.1" },
     { name = "mcp", specifier = ">=2.4.0" },
     { name = "openai", specifier = ">=3.74.1" },
     { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "typer", specifier = ">=0.29.5" },
 ]
 
