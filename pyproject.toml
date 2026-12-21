@@ -39,6 +39,10 @@ skips = ["tests/*.py"]
 target-version = "py315"
 line-length = 100
 
+# The proxy runs with the proxy image's python3, so keep its syntax portable.
+[tool.ruff.per-file-target-version]
+"src/narrowkey/proxy.py" = "py38"
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "SIM", "C4", "PT", "RUF"]
 
