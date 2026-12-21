@@ -61,6 +61,10 @@ Close the task immediately in an emergency. For compromised credentials, use the
 
 ## Acceptance tests
 
+### Mocked tests
+
+The MVP runs without an AWS account. Stub STS with botocore's `Stubber`, which validates every request against the AWS API model. Replace the reviewer and CloudTrail with fakes. Here, "cannot" means the broker denies the request or the generated policy excludes the access. These tests prove the broker never requests more than it should. They do not prove AWS enforces it.
+
 - **Discovery.** Start without credentials. Verify the manifest grant cannot list or read siblings and the listing grant cannot read. Reject out-of-task paths cited in logs and inputs such as `run-*/` and `run-?/`. Denying reads of `P/secret/` blocks reading and listing `P/`. Changing the child rule to `ask` requires approval for the parent listing.
 - **Independent grants.** A read grant for `run-4/` covers its objects but excludes `run-42/`. Issuing separate credentials for `run-4/manifest.json` requires a fresh decision. Those credentials cannot read siblings.
 - **Cumulative access.** With one grant left, issue at most one of two simultaneous requests. Separate list, read and renewal grants for one prefix count as three grants and one target even after expiry. Its manifest object counts as a second target.
@@ -69,6 +73,12 @@ Close the task immediately in an emergency. For compromised credentials, use the
 - **Duration.** Verify all three expiry limits. With 90 seconds left on the task, a 300-second approval permits at most 90 seconds. Reject any `DurationSeconds` above the maximum for that approval. Test renewal with a new approval.
 - **Refresh.** With 3 seconds left on a parent and 300 seconds approved and available on the task, refresh before issuing. Test expired parents too. Refresh must apply tighter policy, never widen scope or reset counters, and preserve the deadline. Failure, closure or expiry blocks issuance.
 - **Stale decisions.** Change policy or issue another grant during review. Require reevaluation before issuance.
+- **Policy generation.** Snapshot the generated policy for each request kind in the AWS enforcement table. Verify exact actions and resources, the `s3:prefix` condition, no `sts:AssumeRole` and the 2,048-character limit.
+
+### AWS tests in CI
+
+Run later in CI against an isolated test account. Until they pass, AWS enforcement is unverified, so do not rely on Narrowkey to protect production data.
+
 - **AWS test bucket.** List and read `events/2026-12-20/`. Match the CloudTrail read event to the task by access key ID. Verify AWS denies sibling reads, root or partial-prefix listing, writes, copies, deletes, bucket changes, role assumption and further scoping. Verify expiry within 300 seconds.
 - **Deletion.** In an isolated account, allow deletion in the parent session and stage 3 policy. Require `AccessDenied` for deleting a disposable object and a separate empty bucket. Repeat the object test with each same-account bucket grant to `s3:DeleteObject` separately. Use the assumed-role session ARN, then [`Principal: "*"` with `aws:PrincipalArn`](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html) restricted to the test role ARN. Require `AccessDenied` in both cases.
 - **Revocation.** In an isolated member account, confirm a disposable Identity Center user's issued credentials still work after portal sign-out. Apply the emergency procedure. After propagation, verify both parent and scoped credentials lose access before expiry.
