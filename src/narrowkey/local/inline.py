@@ -19,8 +19,8 @@ def supports_forms(session):
 
 
 def form(msg):
-    view = describe(msg)
-    text = f"Narrowkey: {view.title}\n\n{view.body}"
+    view = describe(msg, inline=True)
+    text = f"Narrowkey: {view.title[0].lower()}{view.title[1:]}\n\n{view.body}"
     schema = {
         "type": "object",
         "properties": {

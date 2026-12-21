@@ -1,8 +1,37 @@
 """Terminal controls for interactive commands. Machine-facing commands stay separate."""
 
+import os
+import re
 import shutil
+import sys
+import termios
+import tty
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 
 import typer
+
+KEY = re.compile(r"\x1b\[[0-9;]*[A-Za-z~]|\x1bO[A-Za-z]|\x1b|.", re.S)
+
+
+@contextmanager
+def keypresses() -> Generator[Iterator[str]]:
+    """Read one key at a time. Keep echo off for the whole menu so fast keys never print."""
+    if not sys.stdin.isatty():
+        yield iter(typer.getchar, None)
+        return
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+
+    def read():
+        while True:
+            yield from KEY.findall(os.read(fd, 64).decode(errors="ignore"))
+
+    try:
+        tty.setcbreak(fd)
+        yield read()
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 
 
 def title(text):
@@ -11,6 +40,11 @@ def title(text):
 
 def row(label, value):
     typer.echo(typer.style(f"  {label:<18}", dim=True) + str(value))
+
+
+def erase(lines):
+    if sys.stdout.isatty():
+        typer.echo(f"\033[{lines}A\033[J", nl=False, color=True)
 
 
 def done(text):
@@ -29,28 +63,8 @@ def choose(title_text, choices, *, multiple=False, selected=()):
     )
     try:
         typer.echo("\033[?25l", nl=False, color=True)
-        while True:
-            first = max(0, index - height + 1)
-            for i in range(first, first + height):
-                mark = "> " if i == index else "  "
-                if multiple:
-                    mark += "[x] " if i in picks else "[ ] "
-                line = "  " + mark + choices[i]
-                if len(line) >= width:
-                    line = line[: max(1, width - 2)] + "…"
-                typer.secho(line, bold=i == index, fg="cyan" if i == index else None)
-            key = typer.getchar()
-            typer.echo(f"\033[{height}A\033[J", nl=False, color=True)
-            if key in ("\x1b[A", "\x1bOA", "k"):
-                index = (index - 1) % len(choices)
-            elif key in ("\x1b[B", "\x1bOB", "j"):
-                index = (index + 1) % len(choices)
-            elif key == " " and multiple:
-                picks.symmetric_difference_update({index})
-            elif key in ("\r", "\n"):
-                break
-            elif key in ("\x1b", "\x03"):
-                raise typer.Abort()
+        with keypresses() as keys:
+            index, picks = navigate(keys, choices, index, picks, multiple, height, width)
     finally:
         typer.echo("\033[?25h", nl=False, color=True)
     typer.echo("\033[1A\033[J", nl=False, color=True)
@@ -59,3 +73,28 @@ def choose(title_text, choices, *, multiple=False, selected=()):
         return sorted(picks)
     done(choices[index])
     return index
+
+
+def navigate(keys, choices, index, picks, multiple, height, width):
+    while True:
+        first = max(0, index - height + 1)
+        for i in range(first, first + height):
+            mark = "> " if i == index else "  "
+            if multiple:
+                mark += "[x] " if i in picks else "[ ] "
+            line = "  " + mark + choices[i]
+            if len(line) >= width:
+                line = line[: max(1, width - 2)] + "…"
+            typer.secho(line, bold=i == index, fg="cyan" if i == index else None)
+        key = next(keys)
+        typer.echo(f"\033[{height}A\033[J", nl=False, color=True)
+        if key in ("\x1b[A", "\x1bOA", "k"):
+            index = (index - 1) % len(choices)
+        elif key in ("\x1b[B", "\x1bOB", "j"):
+            index = (index + 1) % len(choices)
+        elif key == " " and multiple:
+            picks.symmetric_difference_update({index})
+        elif key in ("\r", "\n"):
+            return index, picks
+        elif key in ("\x1b", "\x03"):
+            raise typer.Abort()

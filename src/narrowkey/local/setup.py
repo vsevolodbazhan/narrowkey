@@ -53,6 +53,7 @@ def service():
                 "RunAtLoad": True,
                 "KeepAlive": {"SuccessfulExit": False},
                 "EnvironmentVariables": clean_env(),
+                "StandardErrorPath": str(STATE / "broker.log"),
             }
         )
     else:
@@ -131,6 +132,10 @@ def wait_ready(build=None, seconds=20.0):
         except OSError:
             pass
         time.sleep(0.2)
+    log = STATE / "broker.log"
+    lines = log.read_text(errors="replace").strip().splitlines() if log.is_file() else []
+    if lines:
+        typer.secho(f"  {lines[-1][:200]}", fg="red", err=True)
     raise Error("service_unavailable")
 
 
@@ -196,6 +201,24 @@ def summary(who, home, policy=None, clients=None):
     ui.row("Agents", ", ".join(LABELS.get(c, c) for c in clients or []) or "None")
 
 
+def overview(info, policy):
+    """Human status for narrowkey status in a terminal."""
+    ui.title("Narrowkey")
+    who = info.get("principal") or info.get("saved_principal")
+    if not who:
+        typer.echo("  Not set up. Run narrowkey setup.")
+        return
+    summary(who, info.get("home"), policy, info.get("clients"))
+    if info.get("principal"):
+        ui.row("Signed in", "Yes")
+    else:
+        ui.row("Signed in", "No. Run narrowkey login.")
+    ui.row("Access", "Locked. Run narrowkey resume --all." if info.get("locked") else "Open")
+    ui.row("Terminal", "narrowkey approve is open" if info.get("owner") else "Not open")
+    if info.get("build") != BUILD:
+        typer.secho("  A newer version is installed. Run narrowkey setup to restart.", fg="yellow")
+
+
 def choose_profile():
     profile, region = wizard.profile_choice()
     return profile, region or wizard.region_choice()
@@ -256,8 +279,9 @@ def connected(selected, plans):
             integrations.check()
         except Error, OSError:
             typer.secho("  Could not reach the Narrowkey tools. Run narrowkey doctor.", fg="yellow")
-        restart = [LABELS[n] for n in plans if n in TARGETS]
-        typer.echo(f"  Restart {', '.join(restart)} to load Narrowkey.")
+        names = [LABELS[n] for n in plans if n in TARGETS]
+        joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        typer.echo(f"  Restart {joined} to load Narrowkey.")
 
 
 def finish(selected):

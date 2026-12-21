@@ -1,6 +1,7 @@
 """One decision summary for desktop and terminal owners. No authority comes from this view."""
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -38,110 +39,119 @@ class Decision:
     details: str
 
 
-def describe(message):
+WIDTH = 11
+
+
+def human(action):
+    """s3:ListAllMyBuckets -> List all my buckets."""
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", action.split(":", 1)[-1]).split()
+    if not words:
+        return literal(action)
+    return literal(" ".join([words[0], *(w if w.isupper() else w.lower() for w in words[1:])]))
+
+
+def duration(seconds):
+    return f"{seconds} seconds" if seconds < 120 else f"{seconds // 60} minutes"
+
+
+def access(st):
+    targets = [*st.get("resources", []), *st.get("generated_resources", [])]
+    shown = [("all resources" if arn == "*" else literal(arn)) for arn in targets or ["*"]]
+    text = f"{literal(st['actions'][0])}, {', '.join(shown)}, {literal(st['region'])}"
+    if st.get("prefix"):
+        text += f", prefix {literal(st['prefix'])}"
+    return text
+
+
+def describe(message, inline=False):
+    """Lead with the decision. Rows hold only what the person needs to decide."""
     op = message.get("operation")
     request = message.get("request", {})
     task = message.get("task", {})
     identity = message.get("principal")
+    headline = ""
     rows = []
     notes = []
 
-    def add(key, value):
-        rows.append(f"{key}    {literal(value)}")
+    def add(key, value, raw=False):
+        rows.append(f"{key:<{WIDTH}}{value if raw else literal(value)}".rstrip())
 
-    def scope(statements):
-        for st in statements:
-            add(st["actions"][0], st["region"])
-            targets = [*st["resources"], *st.get("generated_resources", [])]
-            for arn in targets or ["*"]:
-                rows.append("    " + ("All resources (*)" if arn == "*" else literal(arn)))
-            if st.get("prefix"):
-                add("Prefix", st["prefix"])
+    def account():
+        if identity:
+            add("Account", f"{literal(identity['Account'])} / {literal(role(identity))}", True)
+
+    def scope(statements, label="Access"):
+        for i, st in enumerate(statements):
+            add(label if i == 0 else "", access(st), True)
             if st.get("generated_resources"):
                 notes.append("Repeated creation can incur costs and persist after expiry.")
 
-    if message.get("client_name"):
-        add("Client", message["client_name"])
-    if identity:
-        add("AWS account", identity["Account"])
-        add("Role" if ":assumed-role/" in identity["Arn"] else "Identity", role(identity))
     if op == "policy":
         title, accept = (
             ("Replace access rules?", "Apply changes")
             if message.get("current_policy")
             else ("Set up access?", "Save rules")
         )
-        add("Approval", policy_mode(request))
+        account()
+        add("Decisions", policy_mode(request))
         add("Regions", ", ".join(request["regions"]))
         d = request["defaults"]
+        add("Limits", f"{d.get('max_grants', 6)} grants, {d.get('max_resources', 4)} resources")
         add(
-            "Task limits", f"{d.get('max_grants', 6)} grants, {d.get('max_resources', 4)} resources"
-        )
-        add(
-            "Time limits",
+            "Time",
             f"{d.get('max_task_duration', '1h')} per task, "
             f"{d.get('max_grant_duration', '5m')} per grant",
         )
         if d.get("allow_model_reads"):
             notes.append("Approved object contents can be sent to the model.")
-        if request.get("ceiling"):
-            add("Allowed sets", ", ".join(request["ceiling"]))
-            add("Default", d["decision"])
-            for name in request["ceiling"]:
-                add("Set", name)
-                scope(request["permissions"][name])
+        for name in request.get("ceiling", []):
+            scope(request["permissions"][name], f"Set {name}"[: WIDTH - 1])
         for rule in request.get("rules", []):
-            add("Rule", rule["decision"])
-            if "permissions" in rule:
-                add("Set", rule["permissions"])
-            else:
-                scope([rule])
+            target = rule["permissions"] if "permissions" in rule else access(rule)
+            add("Rule", f"{literal(rule['decision'])}: {target}", True)
         if message.get("current_policy"):
-            notes.append(
-                "These rules replace the current policy. Check removed restrictions in Details."
-            )
-    elif op in ("task", "grant", "unlock"):
+            notes.append("These rules replace the current policy. Check removed restrictions.")
+    elif op == "task":
+        title, accept = "New task", "Approve"
+        headline = literal(task["goal"])
+        account()
+        scope(task["scope"]["statements"])
+        add("Until", when(task["deadline"]))
+    elif op == "grant":
+        title, accept = "Access request", "Approve"
+        statements = request.get("statements", [request])
+        blocked = {it["index"] for it in message.get("blocking", [])}
+        if len(statements) == 1:
+            headline = human(statements[0]["actions"][0])
+            scope(statements)
+        else:
+            headline = f"{len(statements)} permissions"
+            for label, wanted in (("Needs approval", True), ("Already allowed", False)):
+                group = [st for i, st in enumerate(statements) if (i in blocked) == wanted]
+                if group:
+                    rows.append(label)
+                    rows.extend("  " + access(st) for st in group)
+        add("Reason", request["justification"])
         if task:
             add("Task", task["goal"])
-        if op == "task":
-            title, accept = "New task", "Approve task"
-            add("Deadline", when(task["deadline"]))
-            add("Limits", f"{task['max_grants']} grants, {task['max_resources']} resources")
-            add("Approval", policy_mode(message["current_policy"]))
-            scope(task["scope"]["statements"])
-            notes.append("Approving the task issues no credentials.")
-        elif op == "grant":
-            title, accept = "Allow this AWS access?", "Approve once"
-            add("Reason", request["justification"])
-            add("Duration", f"{request['seconds']} seconds")
-            triggered = {it["index"] for it in message["blocking"]}
-            for i, st in enumerate(request.get("statements", [request])):
-                if i in triggered:
-                    rows.append("Needs approval")
-                scope([st])
-            notes.append(
-                "The decision covers all permissions shown. Credentials can be copied until expiry."
-            )
+        add("Duration", duration(request["seconds"]))
+    elif op == "unlock":
+        full = request.get("full")
+        title, accept = (
+            ("Full AWS access", "Allow full access")
+            if full
+            else ("Preapprove access", "Preapprove")
+        )
+        if task:
+            headline = literal(task["goal"])
+        account()
+        add("For", message["audience"])
+        add("Until", when(request["expires"]))
+        if full:
+            notes.append(message["full_warning"])
         else:
-            full = request.get("full")
-            title, accept = (
-                ("Full AWS access", "Allow full access")
-                if full
-                else ("Preapprove access?", "Preapprove")
-            )
-            add("Audience", message["audience"])
-            add("Until", when(request["expires"]))
-            if full:
-                notes.append(message["full_warning"])
-            else:
-                scope(request["permissions"])
-                notes.append(
-                    "Covered requests skip approval during this window. Denials still apply."
-                )
-        if task.get("destination") == "model":
-            notes.append("This sends object contents to the model.")
-        if request.get("evidence"):
-            add("Evidence", request["evidence"])
+            scope(request["permissions"])
+            notes.append("Covered requests skip approval until then. Denials still apply.")
     elif op == "refresh":
         title, accept = (
             ("Install the new AWS catalog?", "Install")
@@ -150,20 +160,27 @@ def describe(message):
         )
         add("Source", request["source"])
         if "changed" in request:
-            add("Changed actions", request["changed"])
+            add("Changed", f"{request['changed']} actions")
             notes.append("Installing closes active tasks and cancels unlocks.")
     elif op == "resume":
         title, accept = "Resume access?", "Resume"
-        add("Task", task.get("goal", "All suspended tasks"))
+        headline = literal(task.get("goal", "All suspended tasks"))
     elif op == "uninstall":
         title, accept = "Uninstall Narrowkey?", "Uninstall"
         notes.append("Stops the service and removes managed integrations. Audit history is kept.")
     else:
         raise ValueError("Unknown approval type")
+    if task.get("destination") == "model":
+        notes.append("This sends object contents to the model.")
     if message.get("reviewer_notice"):
         notes.append(message["reviewer_notice"])
-    if message.get("pid"):
-        add("Process", message["pid"])
-    body = "\n\n".join(["\n".join(rows), *notes])
+    if not inline and message.get("pid"):
+        source = message.get("client_name")
+        add(
+            "From",
+            f"{literal(source)} (PID {message['pid']})" if source else f"PID {message['pid']}",
+            True,
+        )
+    body = "\n\n".join(part for part in [headline, "\n".join(rows), *notes] if part)
     details = {k: v for k, v in message.items() if k not in {"nonce", "request_id"}}
     return Decision(title, accept, body, json.dumps(details, indent=2, ensure_ascii=True))

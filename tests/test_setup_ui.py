@@ -319,7 +319,7 @@ def test_grant_shows_all_targets_and_escapes_untrusted_claims():
         "arn:aws:s3:::demo/test",
         "eu-west-1",
         "iam:ListRoles",
-        "All resources",
+        "all resources",
         "us-east-1",
         "Needs approval",
         "60 seconds",
@@ -372,3 +372,49 @@ def test_build_is_stable():
     from narrowkey.local import _build
 
     assert _build() == BUILD
+
+
+def test_task_form_matches_transcript():
+    view = describe(
+        {
+            "operation": "task",
+            "principal": WHO,
+            "pid": 15745,
+            "client_name": "codex",
+            "task": {
+                "goal": "Investigate missing records in batch 42",
+                "deadline": "2026-12-21T14:30:00+00:00",
+                "destination": "process",
+                "scope": {
+                    "statements": [
+                        {
+                            "actions": ["s3:GetObject"],
+                            "resources": ["arn:aws:s3:::reports/2026-12-20/*"],
+                            "region": "eu-west-1",
+                        }
+                    ]
+                },
+            },
+        },
+        inline=True,
+    )
+    assert (view.title, view.accept) == ("New task", "Approve")
+    assert view.body == (
+        "Investigate missing records in batch 42\n\n"
+        "Account    123456789012 / Investigator\n"
+        "Access     s3:GetObject, arn:aws:s3:::reports/2026-12-20/*, eu-west-1\n"
+        "Until      21 Dec 14:30 UTC"
+    )
+
+
+def test_status_in_terminal(broker, monkeypatch):
+    keys(monkeypatch, ENTER, ENTER, ENTER)
+    assert run("--no-agents")[0].exit_code == 0
+    from narrowkey import cli
+
+    monkeypatch.setattr(cli, "rpc", lambda op, **kw: broker.dispatch(op, kw, AGENT))
+    monkeypatch.setattr(cli, "terminal", lambda: True)
+    out = ANSI.sub("", CliRunner().invoke(app, ["status"]).output)
+    for text in ("AWS account       123456789012", "Signed in         Yes", "Terminal"):
+        assert text in out
+    assert "{" not in out

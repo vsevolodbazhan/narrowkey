@@ -19,6 +19,11 @@ from narrowkey.local.transport import rpc
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False, add_completion=False)
 JsonFile = Annotated[Path | None, typer.Option("--json")]
+JsonFlag = Annotated[bool, typer.Option("--json")]
+
+
+def terminal():
+    return sys.stdout.isatty()
 
 
 def show(response):
@@ -80,10 +85,15 @@ def run():
     raise typer.Exit(2)
 
 
-@command
+@app.command(cls=StrictCommand)
 def serve():
     """Start the broker in the foreground. Restart signs out."""
-    transport.serve()
+    try:
+        transport.serve()
+    except (Error, OSError) as exc:
+        message = REASONS.get(str(exc), str(exc))
+        typer.echo(f"Narrowkey could not start: {message}", err=True)
+        raise typer.Exit(1) from None
 
 
 @command
@@ -150,14 +160,17 @@ def audit(task_id: str):
 
 
 @command
-def status(task: str | None = None, request: str | None = None):
+def status(task: str | None = None, request: str | None = None, as_json: JsonFlag = False):
+    """Show the service state. Machines get JSON with --json or when output is piped."""
     require(not (task and request))
     if task:
         show(rpc("get_task", task_id=task))
     elif request:
         show(rpc("get_request", request_id=request))
-    else:
+    elif as_json or not terminal():
         show(rpc("status"))
+    else:
+        setup.overview(rpc("status"), setup.safe_policy())
 
 
 @command
@@ -262,6 +275,8 @@ def policy(action: str, file: Path | None = None):
 
 
 REASONS = {
+    "broker_already_running": "Another Narrowkey service is already running.",
+    "unsafe_state": "The Narrowkey state folder must be private to your user.",
     "owner_offline": "Nobody is approving. Run narrowkey approve in a terminal.",
     "already_paired": "Another terminal is already approving requests.",
     "terminal_required": "Run this in an interactive terminal.",

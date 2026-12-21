@@ -715,7 +715,7 @@ def test_mcp_forms(local, monkeypatch, mode):
     async def form(context, params):
         prompts.append(params.message)
         if len(prompts) == 1:
-            return types.ElicitResult(action="accept", content={"decision": "Approve task"})
+            return types.ElicitResult(action="accept", content={"decision": "Approve"})
         return types.ElicitResult(action="cancel")
 
     async def run():
@@ -736,7 +736,8 @@ def test_mcp_forms(local, monkeypatch, mode):
                 assert not b.grants
                 assert len(prompts) == 2
                 assert TASK["goal"] in prompts[0]
-                assert "Client    codex" in prompts[0]
+                assert prompts[0].startswith("Narrowkey: new task")
+                assert "PID" not in prompts[0]
                 for statement in COMBINED["statements"]:
                     assert statement["actions"][0] in prompts[1]
                 assert not b.challenge()
@@ -853,10 +854,7 @@ def test_mcp_stdio_connected_client(local):
 
     async def host(home):
         async def form(context, params):
-            task = "New task" in params.message
-            return types.ElicitResult(
-                action="accept", content={"decision": "Approve task" if task else "Approve once"}
-            )
+            return types.ElicitResult(action="accept", content={"decision": "Approve"})
 
         server = StdioServerParameters(
             command=sys.executable,
@@ -918,7 +916,7 @@ def test_mcp_resume_cannot_change_request_or_replay(local, monkeypatch):
         assert bridge.session not in form.model_dump_json()
         ctx.request_state = form.request_state
         ctx.input_responses = {
-            "approval": types.ElicitResult(action="accept", content={"decision": "Approve task"})
+            "approval": types.ElicitResult(action="accept", content={"decision": "Approve"})
         }
         changed = await bridge.call(ctx, "create_task", {**TASK, "goal": "other"})
         assert changed == {"error": "expired"}

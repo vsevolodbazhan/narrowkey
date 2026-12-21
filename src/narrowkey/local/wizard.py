@@ -65,9 +65,12 @@ def region_choice():
     index = ui.choose("Region", [*options, "Other"])
     if index < len(options):
         return options[index]
+    ui.erase(1)  # replace "✓ Other" with the region itself
     while True:
         value = typer.prompt("  Region").strip()
+        ui.erase(1)
         if value in regions():
+            ui.done(value)
             return value
         typer.secho("  Enter an AWS region such as ap-south-1.", fg="yellow")
 
