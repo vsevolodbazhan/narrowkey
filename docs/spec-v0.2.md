@@ -982,6 +982,11 @@ A model cannot change the request or relax a denial. A timeout, malformed output
 For a technical failure only, `defaults.manual_fallback: true` starts a new human challenge. Do not retry until a model approves.
 A reviewer decision of `ask` always goes to the owner. A reviewer denial is final for that request.
 Review mode needs a `reviewer` section with `provider: openrouter` and a `model` ID. Store no key in policy.
+The model can be a chat model with structured output or a [decisions model](https://openrouter.ai/docs/guides/features/decisions-v1).
+Find the type in the OpenRouter model list. Ask a decisions model one `choice` question with `allow`, `ask` and `deny`.
+If its confidence is below 0.8, send the request to the owner.
+After a technical failure, mark each blocking entry `review_failed`. Log the reason and show it in `status` and `doctor`.
+Setup accepts only a model ID that OpenRouter lists as one of the two types.
 Run [reviewer tests](testing.md#live-reviewer-tests) before enabling a model. Include forged approvals and unnecessarily broad requests.
 A passing run does not prove future model behavior.
 

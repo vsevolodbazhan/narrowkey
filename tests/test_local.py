@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 
 from narrowkey.aws import Session
 from narrowkey.cli import app
-from narrowkey.local import broker, client, provider, transport
+from narrowkey.local import broker, client, provider, reviewer, transport
 from narrowkey.local.iam import Statement, catalog, document
 from narrowkey.local.policy import Policy, grant_input
 from narrowkey.local.presentation import describe
@@ -526,10 +526,12 @@ def test_fake_reviewer_failure(local, monkeypatch):
 
     monkeypatch.setattr(b, "review", run)
     monkeypatch.setattr(openai, "OpenAI", offline)
+    monkeypatch.setattr(reviewer, "kind", lambda key, model: "chat")
     result = b.dispatch("request_access", {**REGISTRY, "task_id": tid}, PEER)
     assert done.wait(5)
     assert b.status(result["request_id"])["status"] == "denied"
     assert not b.grants
+    assert "TimeoutError" in b.reviewer_error
 
 
 def test_s3_child_protections():
@@ -1113,3 +1115,67 @@ def test_denial_says_who_decided(local):
     assert respond(b, False)["decided_by"] == "you"
     routine = {**COMBINED, "task_id": tid, "statements": COMBINED["statements"][:2]}
     assert b.dispatch("request_access", routine, PEER)["decided_by"] == "rule"
+
+
+def decisions_reply(choice, confidence):
+    return {"answers": {"decision": {"type": "choice", "choice": choice, "confidence": confidence}}}
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (decisions_reply("allow", 0.95), "allow"),
+        (decisions_reply("deny", 0.9), "deny"),
+        (decisions_reply("allow", 0.5), "ask"),
+        ({"answers": {"decision": {"type": "refusal"}}}, None),
+    ],
+)
+def test_decisions_model_reviews_with_one_choice(monkeypatch, answer, expected):
+    sent = []
+
+    def call(key, path, body=None):
+        sent.append((path, body))
+        return answer
+
+    monkeypatch.setattr(reviewer, "call", call)
+    monkeypatch.setattr(reviewer, "kind", lambda key, model: "decisions")
+    if expected is None:
+        with pytest.raises(Error, match="review_failed"):
+            reviewer.decide("k", "vendor/decide", "request")
+        return
+    assert reviewer.decide("k", "vendor/decide", "request") == expected
+    path, body = sent[0]
+    assert path == "/decisions"
+    assert body["state"] == "request"
+    assert body["provider"] == {"data_collection": "deny"}
+    assert set(body["questions"]["decision"]["criteria"]) == {"allow", "ask", "deny"}
+
+
+def test_failed_review_tells_the_owner_why(local, monkeypatch):
+    b = local
+    raw = parse(YAML, True)
+    raw["reviewer"] = {"provider": "openrouter", "model": "vendor/decide"}
+    raw["rules"][1]["decision"] = "review"
+    raw["defaults"]["manual_fallback"] = True
+    b.dispatch("policy_apply", {"candidate": json.dumps(raw)}, PEER)
+    with b.mutex:
+        msg = b.challenge()
+        b.answer(msg["request_id"], msg["nonce"], True, key="placeholder")
+    tid = task(b)
+
+    def broken(key, model, text):
+        raise Error("review_failed", "OpenRouter 400: not a chat model")
+
+    monkeypatch.setattr(reviewer, "decide", broken)
+    monkeypatch.setattr(threading, "Thread", lambda target, args, daemon: Immediate(target, args))
+    result = b.dispatch("request_access", {**REGISTRY, "task_id": tid}, PEER)
+    assert result["blocking"][0]["reason"] == "review_failed"
+    assert b.dispatch("status", {}, PEER)["reviewer_error"] == "OpenRouter 400: not a chat model"
+
+
+class Immediate:
+    def __init__(self, target, args):
+        self.target, self.args = target, args
+
+    def start(self):
+        self.target(*self.args)

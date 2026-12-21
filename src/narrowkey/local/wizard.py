@@ -93,6 +93,25 @@ def reviewer_key():
     return typer.prompt("  OpenRouter key", hide_input=True)
 
 
+def reviewer_model(key):
+    """Ask until OpenRouter lists the model as a chat model with structured output or a
+    decisions model. If OpenRouter cannot be reached, accept the name as typed."""
+    from . import reviewer
+
+    try:
+        decisions, chat = reviewer.catalog(key)
+    except Error as exc:
+        ui.warn(f"Could not check the model: {exc.detail}")
+        return typer.prompt("  OpenRouter model")
+    while True:
+        model = typer.prompt("  OpenRouter model").strip()
+        if model in decisions or model in chat:
+            return model
+        ui.warn(
+            "OpenRouter has no chat model with structured output or decisions model by that name."
+        )
+
+
 def policy_file(account, home):
     while True:
         path = Path(typer.prompt("  Policy file")).expanduser()
@@ -126,8 +145,8 @@ def proposal(account, home):
     }
     key = None
     if mode == 1:
-        model = typer.prompt("  OpenRouter model")
         key = reviewer_key()
+        model = reviewer_model(key)
         data["reviewer"] = {"provider": "openrouter", "model": model}
         data["defaults"] = {"decision": "review", "manual_fallback": True}
     Policy(data)

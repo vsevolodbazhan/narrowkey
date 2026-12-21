@@ -248,6 +248,8 @@ def overview(info, policy, rows=(), warnings=()):
     notes: list[str] = list(warnings)
     if info.get("build") != BUILD:
         notes.append("A newer version is installed. Run narrowkey setup to restart.")
+    if info.get("reviewer_error"):
+        notes.append(f"The AI reviewer failed, so you decide: {info['reviewer_error']}")
     if notes:
         typer.echo()
     for note in notes:

@@ -235,8 +235,12 @@ def test_ctrl_c_cancels_cleanly(broker, monkeypatch):
 
 
 def test_ai_reviewer_policy(monkeypatch):
+    from narrowkey.local import reviewer
+
     menus = iter([1])
-    answers = iter(["example/model", "fake-key"])
+    # An unknown model is asked again.
+    answers = iter(["fake-key", "typo/model", "example/model"])
+    monkeypatch.setattr(reviewer, "catalog", lambda key: ({"vendor/decide"}, {"example/model"}))
     monkeypatch.setattr(ui, "choose", lambda *args, **kwargs: next(menus))
     monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: next(answers))
     text, key = wizard.proposal(WHO["Account"], "eu-west-1")
