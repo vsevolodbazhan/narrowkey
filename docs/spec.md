@@ -52,7 +52,7 @@ Sandbox the agent without inherited credentials, profiles, SSO caches, web ident
 
 ## Audit and emergency revocation
 
-Always keep a durable local audit log. Set `ScopedSessionDescription=task:<id>:grant:<n>` on stage 3 using a unique attempt number per task (256 characters maximum). Record the attempt ID, decision, scope, expiry, outcome and issued access key ID when known. Never log secrets or tokens.
+Always keep a durable local audit log. Set `ScopedSessionDescription=task:<id>:grant:<n>` on stage 3 using a unique attempt number per task (256 characters maximum). Record the attempt ID, decision, scope, expiry, outcome and issued access key ID when known. Record every refused request and every refused read or listing with its time, stage and requested scope, apart from attempts, so refusals never consume capacity. Never log secrets or tokens.
 
 The MVP does not use CloudTrail. Registration, issuance and audit need no CloudTrail permissions.
 

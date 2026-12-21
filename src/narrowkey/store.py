@@ -1,4 +1,4 @@
-"""Durable task limits. The journal is also the grant audit log."""
+"""Durable task limits. The journal is also the grant audit log, next to refusals."""
 
 import fcntl
 import sqlite3
@@ -10,6 +10,8 @@ from typing import Literal
 
 from narrowkey.policy import Decision, Denied, Model, Scope, Task
 
+type Stage = Literal["task", "policy", "limits", "approval", "issuance", "stale", "grant", "s3"]
+
 
 class Attempt(Model):
     description: str
@@ -20,6 +22,16 @@ class Attempt(Model):
     expires: datetime
     status: Literal["pending", "unknown", "issued", "failed"] = "pending"
     key: str | None = None
+
+
+class Denial(Model):
+    """A refused request. Kept apart from attempts so it never counts against limits."""
+
+    status: Literal["denied"] = "denied"
+    at: datetime
+    stage: Stage
+    scope: Scope | None = None
+    detail: str | None = None
 
 
 class Store:
@@ -36,6 +48,8 @@ class Store:
                     task_id TEXT NOT NULL, description TEXT PRIMARY KEY, entry TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS by_task ON attempts(task_id);
+                CREATE TABLE IF NOT EXISTS denials(task_id TEXT NOT NULL, entry TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS denials_by_task ON denials(task_id);
             """)
 
     @contextmanager
@@ -93,6 +107,17 @@ class Store:
                     self.write(db, item)
                 entries.append(item)
             return tuple(entries)
+
+    def deny(self, task: Task, denial: Denial) -> None:
+        with self.transaction() as db:
+            db.execute("INSERT INTO denials VALUES(?,?)", (task.id, denial.model_dump_json()))
+
+    def denials(self, task: Task) -> tuple[Denial, ...]:
+        with self.transaction() as db:
+            rows = db.execute(
+                "SELECT entry FROM denials WHERE task_id=? ORDER BY rowid", (task.id,)
+            ).fetchall()
+        return tuple(Denial.model_validate_json(row[0]) for row in rows)
 
     @staticmethod
     def write(db: sqlite3.Connection, entry: Attempt) -> None:

@@ -49,11 +49,13 @@ def close(task_id: str, home: Home = DEFAULT) -> None:
 
 @app.command()
 def audit(task_id: str, home: Home = DEFAULT) -> None:
-    """Show grant attempts as JSON lines."""
+    """Show grant attempts, then refused requests, as JSON lines."""
     store = Store(home)
     task, _ = store.task(task_id)
     for attempt in store.history(task, now()):
         typer.echo(attempt.model_dump_json())
+    for denial in store.denials(task):
+        typer.echo(denial.model_dump_json(exclude_none=True))
 
 
 @app.command()

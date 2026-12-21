@@ -132,6 +132,6 @@ uv run narrowkey audit investigate-42
 uv run narrowkey close investigate-42
 ```
 
-The local audit log records credential attempts and outcomes. On timeout, the attempt stays pending for the requested duration. After expiry its status becomes `unknown` and it still counts against grant and target limits, even after a restart. Only confirmed failure releases capacity.
+The local audit log records credential attempts and outcomes, followed by refused requests. A refusal has `"status": "denied"`, its time, the requested scope when it is valid, and the stage that refused it: `task` (closed or past its deadline), `policy` (uncovered or denied), `limits`, `approval`, `issuance` (STS refused, with the error code), `stale` (policy or history kept changing), `grant` (a read or listing outside its grant, with an expired handle or an unknown one) or `s3` (S3 refused, with the error code). Refusals never count against limits. On timeout, the attempt stays pending for the requested duration. After expiry its status becomes `unknown` and it still counts against grant and target limits, even after a restart. Only confirmed failure releases capacity.
 
 Closing blocks new grants immediately. Existing grants can survive until expiry. For compromised sessions, follow the [emergency revocation procedure](docs/spec.md#audit-and-emergency-revocation).

@@ -17,13 +17,14 @@ from narrowkey.policy import (
     Model,
     Policy,
     Request,
+    Scope,
     Task,
     covered,
     decide,
     iam,
     task_policy,
 )
-from narrowkey.store import Attempt, Store
+from narrowkey.store import Attempt, Denial, Stage, Store
 
 
 class StaleDecision(Exception):
@@ -113,6 +114,7 @@ class Broker:
         self.local: Session | None = None
         self.parent: Session | None = None
         self.applied: Policy | None = None
+        self.stage: Stage = "task"
 
     def _remaining(self) -> int:
         with self.store.transaction() as db:
@@ -149,25 +151,46 @@ class Broker:
             self.applied = policy
         return self.parent
 
+    def refuse(self, stage: Stage, scope: Scope | None = None, detail: str | None = None) -> None:
+        """Record a refusal. Recording must never turn a denial into a different error."""
+        try:
+            denial = Denial(at=self.clock(), stage=stage, scope=scope, detail=detail)
+            self.store.deny(self.task, denial)
+        except Exception:
+            logging.getLogger(__name__).exception("could not record denial task=%s", self.task.id)
+
     def issue(self, request: Request) -> Session:
         try:
             return self._issue(request)
-        except Exception:
+        except Exception as exc:
+            detail = None
+            if isinstance(exc, ClientError):
+                detail = str(exc.response.get("Error", {}).get("Code") or "ClientError")
+            elif not isinstance(exc, Denied):
+                detail = type(exc).__name__
+            self.refuse(self.stage, request.scope, detail)
             logging.getLogger(__name__).warning(
-                "denied task=%s scope=%s", self.task.id, request.scope.model_dump_json()
+                "denied task=%s stage=%s scope=%s",
+                self.task.id,
+                self.stage,
+                request.scope.model_dump_json(),
             )
             raise Denied from None
 
     def _issue(self, request: Request) -> Session:
         task = self.task
         for _ in range(3):  # Bound repeated reviews under continuous policy/history churn.
+            self.stage = "task"
             self._remaining()
+            self.stage = "policy"
             policy = self.policy()
             if policy.local.region != self.region:
                 raise Denied
             decision = decide(task, policy, request.scope)
+            self.stage = "limits"
             history = self.store.history(task, self.clock())
             check_limits(task, history, request)
+            self.stage = "approval"
             review = Review(
                 task=task,
                 request=request,
@@ -178,6 +201,7 @@ class Broker:
             )
             binding = review.digest
             authorize(decision, review, self.reviewer, self.ask)
+            self.stage = "issuance"
             with self.store.issuing(task):
                 if policy != self.policy() or self.store.history(task, self.clock()) != history:
                     continue
@@ -186,6 +210,7 @@ class Broker:
                     return self._send(parent, policy, review, decision, binding)
                 except StaleDecision:
                     continue
+        self.stage = "stale"
         raise Denied
 
     def _send(

@@ -64,6 +64,14 @@ def test_private_relay(rig, monkeypatch):
     rig.at += timedelta(seconds=300)
     with pytest.raises(ToolError):
         call("list_prefix", handle=listing, prefix=RUN)
+    assert [(d.stage, d.scope and d.scope.target.path, d.detail) for d in rig.denials()] == [
+        ("grant", None, "unknown handle for read"),
+        ("grant", RUN, "outside grant"),
+        ("grant", RUN + "sibling", "outside grant"),
+        ("s3", MANIFEST, "unsupported encryption"),
+        ("grant", MANIFEST, "outside grant"),
+        ("grant", RUN, "expired"),
+    ]
     for path in rig.store.directory.iterdir():
         assert rig.root.secret.encode() not in path.read_bytes()
         assert rig.root.token.encode() not in path.read_bytes()

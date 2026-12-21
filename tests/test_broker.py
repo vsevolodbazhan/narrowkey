@@ -292,3 +292,40 @@ def test_fractional_deadline_after_slow_task_issuance(rig, monkeypatch):
     # Stubber's prebuilt response expires 200 ms before the requested 89 seconds.
     assert session.expires == rig.history()[0].expires
     assert (session.expires - rig.at).total_seconds() == 88.8
+
+
+def test_denials_are_audited_by_stage_and_never_charged(rig):
+    rig.rules(rule(), rule(RUN, decision="ask"), rule("events/secret/", decision="deny"))
+    broker = rig.start(max_grants=1)
+
+    def stages():
+        return [(d.stage, d.scope and d.scope.target.path, d.detail) for d in rig.denials()]
+
+    with pytest.raises(Denied):
+        broker.issue(request("external/logs/"))
+    with pytest.raises(Denied):
+        broker.issue(request("events/secret/"))
+    with pytest.raises(Denied):
+        broker.issue(request(MANIFEST))
+    rig.parents()
+    rig.grant(request("events/other/"), error="AccessDenied")
+    with pytest.raises(Denied):
+        broker.issue(request("events/other/"))
+    assert [a.status for a in rig.history()] == ["failed"]
+    rig.grant(request("events/other/"), 2)
+    broker.issue(request("events/other/"))
+    with pytest.raises(Denied):
+        broker.issue(request("events/more/"))
+    rig.store.close(rig.task.id)
+    with pytest.raises(Denied):
+        broker.issue(request("events/other/"))
+    assert stages() == [
+        ("policy", "external/logs/", None),
+        ("policy", "events/secret/", None),
+        ("approval", MANIFEST, None),
+        ("issuance", "events/other/", "AccessDenied"),
+        ("limits", "events/more/", None),
+        ("task", "events/other/", None),
+    ]
+    assert all(d.at == rig.at for d in rig.denials())
+    assert [a.status for a in rig.history()] == ["failed", "issued"]

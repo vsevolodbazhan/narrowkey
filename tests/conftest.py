@@ -106,6 +106,9 @@ class Rig:
     def history(self):
         return self.store.history(self.task, self.at)
 
+    def denials(self):
+        return self.store.denials(self.task)
+
     def response(self, layer, seconds, doc, description=None, error=None):
         params = {"DurationSeconds": seconds, "Policy": doc}
         if description:
