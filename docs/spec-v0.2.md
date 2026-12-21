@@ -224,11 +224,15 @@ Ask an agent to do something on AWS. You approve in the conversation.
    If an earlier version of the service runs, ask before a restart. A restart ends active tasks.
 3. List AWS profiles that use browser login or IAM Identity Center. Ask for a region only if the profile has none.
 4. Sign in through the [login helper](#development-login). Open the browser only if the profile session has expired.
-   Show the account and role from AWS and the protection level. Show the same-user warning on one line.
+   Show the account and role from AWS and the protection level.
+   Offer to move the profile and its sign-in token from `~/.aws` into the Narrowkey state folder.
+   After the move, agents cannot find the profile with the AWS CLI. Uninstall puts it back.
+   If the user keeps the profile in `~/.aws`, show the same-user warning on one line.
 5. Ask for the decision mode. Manual approval needs no more input.
    AI review states which data goes to OpenRouter, then asks for a model ID and a key. Custom rules ask for a policy file.
    Allow requests only in the home region. A rerun or a policy file can add regions.
 6. Detect agent hosts and select the installed hosts. List the files to change and ask one time. Keep unrelated settings.
+   List each agent config folder, such as the folders in `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, one time.
    Record each selected agent as a [connected client](#approval-channels).
    Edit only documented settings files. Keep comments in files that allow them.
    For a host without such a file, such as T3 Code, show the command to add.
@@ -1048,6 +1052,8 @@ Return the same accepted result to the same session until task end or grant expi
 An ended task or expired grant returns `expired`. A lock invalidates pending requests and grant handles.
 Reject unknown or foreign IDs without disclosing another session's state.
 Return stable error codes including `denied`, `expired`, `locked`, `approval_timeout`, `owner_offline`, and `unsupported_scope`.
+If a request is not valid, add a `detail` text that tells the agent how to correct it.
+For example, name a missing field or the allowed regions.
 Use `invalid_request` for malformed input, `signed_out` for missing login, and `limit_exhausted` for spent capacity.
 Before assigning a request ID, return only an `error` field on failure.
 Exclude secrets, raw SDK exceptions, and unrelated task details from errors.

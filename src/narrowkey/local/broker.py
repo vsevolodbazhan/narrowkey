@@ -29,6 +29,7 @@ from .schema import (
 )
 
 WARNING = "Apps running as you can still use this profile directly."
+MOVED = "Narrowkey holds this profile. Apps running as you can still read its folder."
 CLIENT = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 TRUST_NOTE = "Check which other systems trust this AWS identity."
 FULL = (
@@ -144,7 +145,7 @@ class Broker:
         self.grants = {}
         self.profiles = {}
         self.windows = {}
-        self.login = None
+        self.login: dict[str, Any] | None = None
         self.locked = False
         self.key = None
         self.revision = 0
@@ -782,7 +783,10 @@ class Broker:
         bounds = p.expand(data["scope"])
         if version_targets(bounds):
             client = None
-        require(set(strings(data["regions"])) == {s.region for s in bounds})
+        require(
+            set(strings(data["regions"])) == {s.region for s in bounds},
+            detail="regions must list exactly the regions used in the scope",
+        )
         require(all(p.inside(s) for s in bounds), "denied")
         dest = data.get("destination", "process")
         require(
@@ -899,6 +903,11 @@ class Broker:
             self.log("delivery", g.task.id, grant_id=g.id)
             return provider.credentials(g.session)
         fields(data, "grant_id")
+        require(
+            data["grant_id"] in self.grants,
+            "unknown_grant",
+            "the grant is unknown or has expired; check list_grants or request access again",
+        )
         g = self.grants[data["grant_id"]]
         if op == "profile":
             require(g.task.destination == "process")
@@ -918,7 +927,12 @@ class Broker:
         self.restoring = True
         self.mutex.release()
         try:
-            who = provider.call(op="login", profile=saved["profile"], home=saved["home"])
+            who = provider.call(
+                op="login",
+                profile=saved["profile"],
+                home=saved["home"],
+                private=saved.get("private", False),
+            )
             error = "" if who == saved["principal"] else "identity_changed"
         except Error as exc:
             error = (
@@ -938,14 +952,19 @@ class Broker:
         self.login = saved
         self.log("login", automatic=True)
 
-    def sign_in(self, profile, home, browser):
+    def sign_in(self, profile, home, browser, private=False):
         """Owner terminal only. The caller holds no lock while AWS sign-in runs."""
         require(isinstance(profile, str) and home in regions(), "invalid_request")
-        require(type(browser) is bool, "invalid_request")
-        who = provider.call(op="login", profile=profile, home=home, browser=browser)
+        require(type(browser) is bool and type(private) is bool, "invalid_request")
+        who = provider.call(
+            op="login", profile=profile, home=home, browser=browser, private=private
+        )
         with self.mutex:
-            login = {"profile": profile, "home": home, "principal": who}
-            if self.login != login:
+            login = {"profile": profile, "home": home, "principal": who, "private": private}
+            if self.login and {**self.login, "private": private} == login:
+                self.login = login  # same identity, now read from the private copy
+                self.put("login", login)
+            elif self.login != login:
                 self.invalidate(True)
                 self.login = login
                 self.put("login", login)
@@ -1012,11 +1031,12 @@ class Broker:
                 return {
                     "level": "Development",
                     "build": BUILD,
-                    "warning": WARNING,
+                    "warning": MOVED if saved.get("private") else WARNING,
                     "owner": bool(self.owner),
                     "locked": self.locked,
                     "principal": self.login and self.login["principal"],
                     "profile": saved.get("profile"),
+                    "private": saved.get("private", False),
                     "saved_principal": saved.get("principal"),
                     "home": saved.get("home") or (self._policy and self.policy.home),
                     "clients": sorted(self.trusted()),

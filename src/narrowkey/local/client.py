@@ -14,7 +14,11 @@ from .transport import rpc
 
 def execute(grant_id, command):
     result = rpc("profile", grant_id=grant_id)
-    require("profile" in result and command, result.get("error", "invalid_request"))
+    require(
+        "profile" in result and command,
+        result.get("error", "invalid_request"),
+        result.get("detail"),
+    )
     profile = result["profile"]
     region = result["region"]
     with TemporaryDirectory(prefix="narrowkey-") as temp:
@@ -39,6 +43,26 @@ def execute(grant_id, command):
         return subprocess.run(command, env=env, check=False).returncode  # noqa: S603  # nosec B603
 
 
+TASK = (
+    "Propose an AWS task before requesting access. The user approves it in this conversation. "
+    'Example: {"goal": "Count the S3 buckets", "regions": ["REGION"], "scope": {"statements": '
+    '[{"actions": ["s3:ListAllMyBuckets"], "region": "REGION", "resources": ["*"]}]}}. '
+    'Use one IAM action per statement, the exact resource ARNs, and resources ["*"] for '
+    "actions without resource ARNs. List every region used in the scope."
+)
+
+
+def task_description():
+    """Name the allowed regions so the agent does not have to guess them."""
+    try:
+        allowed = rpc("policy_show").get("regions") or []
+    except Exception:  # the broker may not be running yet
+        allowed = []
+    if not allowed:
+        return TASK.replace("REGION", "eu-west-1")
+    return TASK.replace("REGION", allowed[0]) + f" Allowed regions: {', '.join(allowed)}."
+
+
 def mcp_server(client_name=None):
     from mcp.server import MCPServer
     from mcp.server.mcpserver import Context
@@ -49,9 +73,8 @@ def mcp_server(client_name=None):
 
     server = MCPServer("narrowkey", log_level="ERROR")
 
-    @server.tool()
+    @server.tool(description=task_description())
     async def create_task(ctx: Context, request: dict) -> dict:
-        """Propose goal, regions, scope (sets or statements) and optional destination."""
         return await inline.call(ctx, "create_task", request)
 
     @server.tool()

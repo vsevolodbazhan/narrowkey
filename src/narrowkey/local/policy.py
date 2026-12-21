@@ -88,10 +88,12 @@ class Policy:
             fields(scope, "statements")
             require(isinstance(scope["statements"], list))
             result = tuple(Statement.parse(s, self.account) for s in scope["statements"])
+        require(result and len(result) == len(set(result)), detail="duplicate or empty scope")
+        outside = sorted({s.region for s in result} - self.regions)
         require(
-            result
-            and len(result) == len(set(result))
-            and all(s.region in self.regions for s in result)
+            not outside,
+            detail=f"region {', '.join(outside)} is not allowed; "
+            f"allowed regions: {', '.join(sorted(self.regions))}",
         )
         return result
 

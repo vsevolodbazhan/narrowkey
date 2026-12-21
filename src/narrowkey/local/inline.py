@@ -19,8 +19,23 @@ def supports_forms(session):
 
 
 def form(msg):
+    """Some clients show only two lines before folding the rest: put what matters there."""
     view = describe(msg, inline=True)
-    text = f"Narrowkey: {view.title[0].lower()}{view.title[1:]}\n\n{view.body}"
+    head, _, rest = view.body.partition("\n\n")
+    lines = rest.splitlines()
+    second = ""
+    first = next((i for i, line in enumerate(lines) if line.startswith("Access")), None)
+    if first is not None:
+        more = 0
+        while first + 1 + more < len(lines) and lines[first + 1 + more].startswith(" "):
+            more += 1
+        second = lines[first].removeprefix("Access").strip()
+        if more:
+            second += f" and {more} more"
+        else:
+            lines.pop(first)
+    title = f"Narrowkey {view.title[0].lower()}{view.title[1:]}: {head}"
+    text = "\n".join([title, *([second] if second else []), "", *lines]).rstrip()
     schema = {
         "type": "object",
         "properties": {

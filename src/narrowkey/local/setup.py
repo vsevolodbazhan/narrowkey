@@ -9,7 +9,7 @@ from pathlib import Path
 
 import typer
 
-from . import BUILD, integrations, ui, wizard
+from . import BUILD, custody, integrations, ui, wizard
 from .broker import TRUST_NOTE, WARNING
 from .integrations import LABELS, MANUAL
 from .presentation import describe, literal, policy_mode, role
@@ -177,16 +177,48 @@ def unregister():
 # Sign-in and summary
 
 
-def sign_in(profile, home):
+def sign_in(profile, home, private=False):
     try:
-        return owner("sign_in", profile=profile, home=home)["principal"]
+        return owner("sign_in", profile=profile, home=home, private=private)["principal"]
     except Error as exc:
         if str(exc) != "login_required":
             raise
     typer.echo(f"\n  Opening the browser to sign in to {literal(profile)}…")
-    who = owner("sign_in", profile=profile, home=home, browser=True)["principal"]
+    who = owner("sign_in", profile=profile, home=home, browser=True, private=private)
     ui.done("Signed in")
-    return who
+    return who["principal"]
+
+
+def kept(profile=None):
+    path = STATE / "keep-profile"
+    if profile is not None:
+        path.write_text(profile)
+    return path.read_text() if path.is_file() else None
+
+
+def offer_move(profile, home, quiet=False):
+    """Ask once to move the profile out of ~/.aws. Return True if Narrowkey now holds it."""
+    if not custody.movable(profile) or kept() == profile:
+        if not quiet:
+            typer.echo(f"\n  {WARNING}")
+        return False
+    others = custody.shared_session(profile)
+    typer.echo()
+    question = f"Agents can use {literal(profile)} without asking. Move it into Narrowkey?"
+    if not ui.confirm(question, default=True):
+        kept(profile)
+        typer.echo(f"  {WARNING}")
+        return False
+    custody.move(profile)
+    try:
+        sign_in(profile, home, private=True)
+    except BaseException:
+        custody.restore()
+        raise
+    ui.done(f"Moved {literal(profile)} out of ~/.aws/config")
+    if others:
+        ui.warn(f"{', '.join(others)} use the same sign-in and can still reach AWS directly.")
+    return True
 
 
 def summary(who, home, policy=None, clients=None):
@@ -315,9 +347,11 @@ def finish(selected):
 
 def first_run(agent, skip, registered):
     profile, home = choose_profile()
+    if (moved := custody.moved()) and moved["profile"] != profile:
+        custody.restore()  # one profile at a time; an earlier move from an old setup
     who = sign_in(profile, home)
     summary(who, home)
-    typer.echo(f"\n  {WARNING}")
+    offer_move(profile, home)
     decisions(who["Account"], home)
     selected, plans = ([], {}) if skip else agents([], agent)
     typer.echo()
@@ -329,12 +363,14 @@ def first_run(agent, skip, registered):
 
 def rerun(info, policy, agent, skip, shown):
     home = info["home"]
-    who = sign_in(info["profile"], home)
+    who = sign_in(info["profile"], home, info.get("private", False))
     if policy.get("reviewer") and not info.get("reviewer_key"):
         owner("policy_apply", candidate=dumps(policy), key=wizard.reviewer_key())
     clients = info.get("clients") or []
     if not shown:
         summary(who, home, policy, clients)
+    if not info.get("private"):
+        offer_move(info["profile"], home, quiet=True)
     if agent or skip:
         choice = 3 if agent else 0
     else:
@@ -345,8 +381,12 @@ def rerun(info, policy, agent, skip, shown):
     selected, plans = current, {}
     if choice == 1:
         profile, region = choose_profile()
+        if custody.moved() and profile != info["profile"]:
+            name = custody.restore()
+            ui.done(f"Put {literal(name)} back in ~/.aws/config")
         new = sign_in(profile, region)
         summary(new, region)
+        offer_move(profile, region)
         if new["Account"] != policy.get("account") or region != policy.get("sts_region"):
             decisions(new["Account"], region)
     elif choice == 2:
@@ -438,6 +478,6 @@ def login():
     interactive()
     info, _ = ensure_service()
     require(info.get("profile") and info.get("home"), "run_setup_first")
-    who = sign_in(info["profile"], info["home"])
+    who = sign_in(info["profile"], info["home"], info.get("private", False))
     summary(who, info["home"])
     typer.echo(f"\n  {TRUST_NOTE}")

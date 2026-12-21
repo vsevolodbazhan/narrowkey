@@ -23,8 +23,11 @@ PROBE = dumps(
 )
 
 
-def clean_env():
+def clean_env(private=False):
+    from .custody import environment
+
     return {
+        **(environment() if private else {}),
         "HOME": str(Path.home()),
         "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
         "AWS_EC2_METADATA_DISABLED": "true",
@@ -165,9 +168,11 @@ def helper(data):
 
 
 def call(**payload):
+    # A moved profile lives in Narrowkey's state folder, not in ~/.aws.
+    private = payload.pop("private", False)
     result = subprocess.run(  # nosec B603
         [sys.executable, "-I", "-m", "narrowkey.local.provider"],
-        env=clean_env(),
+        env=clean_env(private),
         timeout=90,
         input=dumps(payload),
         capture_output=True,

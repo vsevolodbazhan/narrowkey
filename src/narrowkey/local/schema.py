@@ -8,12 +8,23 @@ import yaml
 
 
 class Error(Exception):
-    """Only stable codes cross the broker boundary."""
+    """A stable code crosses the broker boundary. The detail tells an agent how to fix it."""
+
+    def __init__(self, code, detail=None):
+        super().__init__(code)
+        self.detail = detail
 
 
-def require(ok, code="invalid_request"):
+def require(ok, code="invalid_request", detail=None):
     if not ok:
-        raise Error(code)
+        raise Error(code, detail)
+
+
+def reply(exc):
+    """Wire form of an error."""
+    if not isinstance(exc, Error):
+        return {"error": "invalid_request"}
+    return {"error": str(exc), **({"detail": exc.detail} if exc.detail else {})}
 
 
 def unique(pairs):
@@ -44,7 +55,12 @@ def checked(value, depth=0):
             checked(part, depth + 1)
         require(len(set(map(dumps, value))) == len(value))
     elif isinstance(value, str):
-        require(value.strip() and len(value.encode()) <= 4096)
+        require(
+            value.strip() and len(value.encode()) <= 4096,
+            detail='empty text is not allowed; to list a bucket, name a folder such as "events/"'
+            if not value.strip()
+            else "text longer than 4096 bytes",
+        )
     else:
         require(type(value) in (bool, int))
     return value
@@ -65,9 +81,19 @@ def parse(raw, policy=False):
 
 
 def fields(data, mandatory="", optional=""):
-    require(isinstance(data, dict))
+    require(isinstance(data, dict), detail="expected a JSON object")
     keys = set(mandatory.split())
-    require(keys <= data.keys() <= keys.union(optional.split()))
+    allowed = keys.union(optional.split())
+    missing = sorted(keys - data.keys())
+    unknown = sorted(set(data) - allowed)
+    detail = "; ".join(
+        [
+            *(["missing " + ", ".join(missing)] if missing else []),
+            *(["unknown " + ", ".join(unknown)] if unknown else []),
+            "allowed: " + ", ".join(sorted(allowed)),
+        ]
+    )
+    require(not missing and not unknown, detail=detail)
 
 
 def strings(value, empty=False):

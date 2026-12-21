@@ -739,7 +739,8 @@ def test_mcp_forms(local, monkeypatch, mode):
                 assert not b.grants
                 assert len(prompts) == 2
                 assert TASK["goal"] in prompts[0]
-                assert prompts[0].startswith("Narrowkey: new task")
+                assert prompts[0].startswith("Narrowkey new task: " + TASK["goal"])
+                assert "and 2 more" in prompts[0].splitlines()[1]
                 assert "PID" not in prompts[0]
                 for statement in COMBINED["statements"]:
                     assert statement["actions"][0] in prompts[1]
@@ -929,3 +930,49 @@ def test_mcp_resume_cannot_change_request_or_replay(local, monkeypatch):
         assert len(local.pending) == 1
 
     asyncio.run(run())
+
+
+def test_errors_tell_the_agent_how_to_fix_the_request(local):
+    statement = {"action": ["s3:ListAllMyBuckets"], "region": HOME, "resources": ["*"]}
+    task = {"goal": "Count buckets", "regions": [HOME], "scope": {"statements": [statement]}}
+    with pytest.raises(Error) as caught:
+        local.dispatch("create_task", task, PEER)
+    assert "missing actions" in str(caught.value.detail)
+    assert "unknown action" in str(caught.value.detail)
+    statement = {"actions": ["s3:ListAllMyBuckets"], "region": "ap-south-1", "resources": ["*"]}
+    task = {**task, "regions": ["ap-south-1"], "scope": {"statements": [statement]}}
+    with pytest.raises(Error) as caught:
+        local.dispatch("create_task", task, PEER)
+    assert "allowed regions: eu-central-1, eu-west-1, us-east-1" in str(caught.value.detail)
+    assert transport.reply(caught.value)["detail"] == caught.value.detail
+
+
+@pytest.mark.parametrize("resources", [[], ["*"]])
+def test_all_resource_actions_accept_both_forms(resources):
+    for grant in (False, True):
+        st = Statement.parse(
+            {"actions": ["s3:ListAllMyBuckets"], "region": HOME, "resources": resources},
+            ACCOUNT,
+            grant=grant,
+        )
+        assert st.targets == ("*",)
+
+
+@pytest.mark.parametrize("prefix", ["", "/", "logs"])
+def test_bucket_listing_needs_a_folder(local, prefix):
+    statement = {
+        "actions": ["s3:ListBucket"],
+        "region": HOME,
+        "resources": ["arn:aws:s3:::example-bucket"],
+        "prefix": prefix,
+    }
+    task = {"goal": "List logs", "regions": [HOME], "scope": {"statements": [statement]}}
+    with pytest.raises(Error) as caught:
+        local.dispatch("create_task", task, PEER)
+    assert 'name a folder such as "events/"' in str(caught.value.detail)
+
+
+def test_unknown_grant_says_what_to_do(local):
+    with pytest.raises(Error, match="unknown_grant") as caught:
+        local.dispatch("profile", {"grant_id": "missing"}, PEER)
+    assert "list_grants" in str(caught.value.detail)

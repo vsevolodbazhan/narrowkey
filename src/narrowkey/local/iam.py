@@ -9,7 +9,7 @@ import botocore.session
 from narrowkey.policy import Target
 
 from . import catalog as source
-from .schema import dumps, fields, require, strings
+from .schema import Error, dumps, fields, require, strings
 
 UNSUPPORTED = "unsupported_scope"
 LIST = {"s3:ListBucket", "s3:ListBucketVersions"}
@@ -140,12 +140,16 @@ class Statement:
     def parse(cls, raw, account, *, grant=False):
         fields(raw, "region actions resources", "prefix generated_resources")
         actions = strings(raw["actions"])
-        require(len(actions) == 1)
+        require(len(actions) == 1, detail="use one IAM action per statement")
         action = actions[0]
         region = raw["region"]
-        require(region in regions(), UNSUPPORTED)
+        require(region in regions(), UNSUPPORTED, f"unknown region {region}")
         svc = action.partition(":")[0]
-        require(svc not in EXCLUDED and action in catalog()[1], UNSUPPORTED)
+        require(
+            svc not in EXCLUDED and action in catalog()[1],
+            UNSUPPORTED,
+            f"unknown or unsupported IAM action {action}",
+        )
         if svc in {"iam", "route53", "cloudfront", "organizations"}:
             require(
                 region
@@ -163,16 +167,27 @@ class Statement:
             else ()
         )
         prefix = raw.get("prefix", "")
-        require(("prefix" in raw) == (action in LIST) and isinstance(prefix, str))
+        require(
+            ("prefix" in raw) == (action in LIST) and isinstance(prefix, str),
+            detail=f'{action} needs "prefix": the folder to list, ending in /'
+            if action in LIST
+            else 'only list actions such as s3:ListBucket take "prefix"',
+        )
         entry = catalog()[1][action]
         formats = entry[1]
         if not formats:
+            # An all-resource action: accept ["*"] or [] in both task scopes and grants.
             require(
-                len(entry) == 5 and targets == (() if grant else ("*",)) and not generated,
+                len(entry) == 5 and targets in ((), ("*",)) and not generated,
                 UNSUPPORTED,
+                f'{action} applies to all resources; use "resources": ["*"]',
             )
             return cls(region, action, ())
-        require((targets or generated) and "UNRESOLVED" not in formats, UNSUPPORTED)
+        require(
+            (targets or generated) and "UNRESOLVED" not in formats,
+            UNSUPPORTED,
+            f"{action} needs resource ARNs",
+        )
         if generated:
             require(
                 action == "ec2:CreateVolume"
@@ -194,6 +209,7 @@ class Statement:
                 and parts[3] in ("", region)
                 and parts[4] in ("", account),
                 UNSUPPORTED,
+                f"{arn} must be an ARN in region {region} and account {account}",
             )
             if svc == "neptune-db":
                 require(
@@ -207,10 +223,16 @@ class Statement:
                 require(arn.endswith(":*"), UNSUPPORTED)
                 arn = arn[:-2]
             wildcard = arn.endswith("*")
-            require("*" not in arn.removesuffix("*") and not (grant and wildcard), UNSUPPORTED)
+            require(
+                "*" not in arn.removesuffix("*") and not (grant and wildcard),
+                UNSUPPORTED,
+                "access requests need exact ARNs"
+                if grant and wildcard
+                else "use * only at the end of a resource ARN",
+            )
             literal = arn[:-1] + "X" if wildcard else arn
             valid = [f for f in formats if matches(f, literal, region, account)]
-            require(valid, UNSUPPORTED)
+            require(valid, UNSUPPORTED, f"{action} does not accept the resource {arn}")
             if wildcard:
                 require(len(valid) == 1 and valid[0].endswith("}") and action != GROUP, UNSUPPORTED)
                 body = arn.split(":", 5)[5]
@@ -225,14 +247,29 @@ class Statement:
             if action in READ | LIST | {"s3:ListBucketMultipartUploads"}:
                 require(arn.startswith(f"arn:{regions()[region]}:s3:::"), UNSUPPORTED)
                 bucket, _, key = parts[5].partition("/")
-                if action in READ or prefix:
-                    Target(
-                        bucket=bucket,
-                        path=key.removesuffix("*") if action in READ else prefix,
-                        kind="prefix" if wildcard or prefix else "object",
+                if action in LIST:
+                    require(
+                        prefix.strip("/") != "" and prefix.endswith("/"),
+                        detail='name a folder such as "events/"; '
+                        "listing a whole bucket is not supported",
                     )
+                if action in READ or prefix:
+                    try:
+                        Target(
+                            bucket=bucket,
+                            path=key.removesuffix("*") if action in READ else prefix,
+                            kind="prefix" if wildcard or prefix else "object",
+                        )
+                    except ValueError:
+                        raise Error(
+                            UNSUPPORTED, f"{arn} is not a valid S3 object or folder path"
+                        ) from None
                 else:
-                    require(not key and not wildcard, UNSUPPORTED)
+                    require(
+                        not key and not wildcard,
+                        UNSUPPORTED,
+                        f'{action} takes the bucket ARN arn:aws:s3:::BUCKET and a "prefix"',
+                    )
         return cls(region, action, targets, prefix, generated)
 
     @property

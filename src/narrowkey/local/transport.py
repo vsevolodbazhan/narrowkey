@@ -12,7 +12,7 @@ import time
 
 from .broker import Broker
 from .catalog import STATE
-from .schema import Error, dumps, fields, require, unique
+from .schema import Error, dumps, fields, reply, require, unique
 
 VERSION = 2
 LIMIT = 65536
@@ -81,8 +81,15 @@ def admin(b, conn, source, op, data):
     """Owner socket. Only a process with a controlling terminal can use it."""
     require(source[1] not in ("?", "??", "-"), "terminal_required")
     if op == "sign_in":
-        fields(data, "profile home", "browser")
-        return {"principal": b.sign_in(data["profile"], data["home"], data.get("browser", False))}
+        fields(data, "profile home", "browser private")
+        return {
+            "principal": b.sign_in(
+                data["profile"],
+                data["home"],
+                data.get("browser", False),
+                data.get("private", False),
+            )
+        }
     with b.mutex:
         if op == "status":
             return b.dispatch("status", data, source)
@@ -144,7 +151,7 @@ def handle(b, conn, owner):
         except EOFError, OSError:
             return
         except Exception as exc:
-            send(conn, {"error": str(exc) if isinstance(exc, Error) else "invalid_request"})
+            send(conn, reply(exc))
         finally:
             if b.owner is conn:
                 b.disconnect()

@@ -1,15 +1,17 @@
 """One-terminal setup with a real in-process broker, synthetic identities and fake keys."""
 
+import hashlib
 import json
 import re
 import sys
+from pathlib import Path
 
 import pytest
 import typer
 from typer.testing import CliRunner
 
 from narrowkey.cli import app
-from narrowkey.local import BUILD, integrations, provider, setup, ui, wizard
+from narrowkey.local import BUILD, custody, integrations, provider, setup, ui, wizard
 from narrowkey.local.broker import Broker
 from narrowkey.local.iam import Statement
 from narrowkey.local.policy import Policy
@@ -57,6 +59,9 @@ def broker(tmp_path, monkeypatch):
     monkeypatch.setattr(setup, "ensure_service", lambda: (b.dispatch("status", {}, AGENT), True))
     monkeypatch.setattr(integrations, "check", lambda: [])
     monkeypatch.setattr(integrations, "STATE", tmp_path / "state")
+    monkeypatch.setattr(custody, "STATE", tmp_path / "state")
+    monkeypatch.setattr(setup, "STATE", tmp_path / "state")
+    (tmp_path / "state").mkdir(exist_ok=True)
     monkeypatch.setattr(
         wizard,
         "profiles",
@@ -552,3 +557,116 @@ def test_other_claude_config_folder_is_listed_and_configured(broker, monkeypatch
     assert broker.trusted() == {"claude-code"}
     assert integrations.remove() == []
     assert json.loads((personal / ".claude.json").read_text()) == {"mcpServers": {}}
+
+
+AWS_CONFIG = """[default]
+region = eu-west-1
+
+[profile narrowkey]
+login_session = arn:aws:sts::123456789012:assumed-role/Investigator/session
+
+[profile work]
+sso_session = corp
+sso_account_id = 123456789012
+
+[profile other]
+sso_session = corp
+
+[sso-session corp]
+sso_start_url = https://example.awsapps.com/start
+"""
+
+
+def aws_home(tmp_path):
+    home = tmp_path / "home"
+    (home / ".aws/login/cache").mkdir(parents=True)
+    (home / ".aws/config").write_text(AWS_CONFIG)
+    session = "arn:aws:sts::123456789012:assumed-role/Investigator/session"
+    token = hashlib.sha256(session.encode()).hexdigest() + ".json"
+    (home / ".aws/login/cache" / token).write_text('{"token": "fake"}')
+    return home, token
+
+
+def test_move_and_restore_profile(monkeypatch, tmp_path):
+    home, token = aws_home(tmp_path)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("AWS_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("AWS_LOGIN_CACHE_DIRECTORY", raising=False)
+    monkeypatch.setattr(custody, "STATE", tmp_path / "state")
+    assert custody.movable("narrowkey")
+    assert not custody.movable("missing")
+    assert custody.shared_session("work") == ["other"]
+    custody.move("narrowkey")
+    config = (home / ".aws/config").read_text()
+    assert "narrowkey" not in config
+    assert "[profile work]" in config
+    assert "[default]" in config
+    assert not (home / ".aws/login/cache" / token).exists()
+    env = custody.environment()
+    assert "[profile narrowkey]" in Path(env["AWS_CONFIG_FILE"]).read_text()
+    assert (Path(env["AWS_LOGIN_CACHE_DIRECTORY"]) / token).read_text() == '{"token": "fake"}'
+    assert oct(custody.private().stat().st_mode & 0o777) == "0o700"
+    assert custody.restore() == "narrowkey"
+    assert "[profile narrowkey]" in (home / ".aws/config").read_text()
+    assert (home / ".aws/login/cache" / token).is_file()
+    assert not custody.private().exists()
+    assert custody.restore() is None
+
+
+def test_setup_moves_profile_and_signs_in_privately(broker, monkeypatch, tmp_path):
+    home, _ = aws_home(tmp_path)
+    monkeypatch.delenv("AWS_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("AWS_LOGIN_CACHE_DIRECTORY", raising=False)
+    keys(monkeypatch, ENTER, ENTER, ENTER)
+    result, out = run("--no-agents", input="\n")
+    assert result.exit_code == 0, out
+    assert "Agents can use narrowkey without asking. Move it into Narrowkey? [Y/n]" in out
+    assert "✓ Moved narrowkey out of ~/.aws/config" in out
+    assert "Apps running as you can still use this profile directly." not in out
+    assert "narrowkey" not in (home / ".aws/config").read_text()
+    assert broker.dispatch("status", {}, AGENT)["private"] is True
+    assert LOGINS[-1]["private"] is True
+    broker.invalidate(True)
+    keys(monkeypatch, ENTER)
+    result, out = run()
+    assert result.exit_code == 0, out
+    assert "Move it into Narrowkey" not in out
+    assert LOGINS[-1]["private"] is True
+
+
+def test_declined_move_is_not_asked_again(broker, monkeypatch, tmp_path):
+    home, _ = aws_home(tmp_path)
+    monkeypatch.delenv("AWS_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("AWS_LOGIN_CACHE_DIRECTORY", raising=False)
+    keys(monkeypatch, ENTER, ENTER, ENTER)
+    result, out = run("--no-agents", input="n\n")
+    assert result.exit_code == 0, out
+    assert "Apps running as you can still use this profile directly." in out
+    assert "[profile narrowkey]" in (home / ".aws/config").read_text()
+    keys(monkeypatch, ENTER)
+    result, out = run()
+    assert result.exit_code == 0, out
+    assert "Move it into Narrowkey" not in out
+
+
+def test_form_puts_task_and_access_in_the_first_two_lines():
+    from narrowkey.local import inline
+
+    statement = {"actions": ["s3:ListAllMyBuckets"], "region": "ap-south-1", "resources": []}
+    msg = {
+        "operation": "task",
+        "principal": WHO,
+        "task": {
+            "goal": "Count the S3 buckets",
+            "deadline": "2026-12-21T14:30:00+00:00",
+            "destination": "process",
+            "scope": {"statements": [statement]},
+        },
+    }
+    text, _, label = inline.form(msg)
+    assert text.splitlines()[:2] == [
+        "Narrowkey new task: Count the S3 buckets",
+        "s3:ListAllMyBuckets, all resources, ap-south-1",
+    ]
+    assert "Account    123456789012 / Investigator" in text
+    assert label == "Approve"

@@ -12,9 +12,9 @@ import typer
 from typer.core import TyperCommand
 
 from narrowkey import __version__
-from narrowkey.local import client, integrations, setup, transport, ui, wizard
+from narrowkey.local import client, custody, integrations, setup, transport, ui, wizard
 from narrowkey.local.broker import TRUST_NOTE
-from narrowkey.local.schema import Error, parse, require
+from narrowkey.local.schema import Error, parse, reply, require
 from narrowkey.local.transport import rpc
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False, add_completion=False)
@@ -61,7 +61,7 @@ def command(fn):
         try:
             return fn(*args, **kwargs)
         except Error as exc:
-            show({"error": str(exc)})
+            show(reply(exc))
         except OSError, EOFError:
             show({"error": "local_io_failed", "hint": "Check files and run narrowkey serve."})
 
@@ -338,7 +338,7 @@ def execute(ctx: typer.Context, grant: str = typer.Option(...)):
     try:
         raise typer.Exit(client.execute(grant, ctx.args))
     except (Error, OSError) as exc:
-        show({"error": str(exc)})
+        show(reply(exc))
 
 
 @app.command(cls=StrictCommand)
@@ -354,6 +354,8 @@ def uninstall():
         for path in integrations.remove():
             ui.warn(f"Kept {integrations.short(path)} because it changed after setup.")
         setup.unregister()
+        if name := custody.restore():
+            ui.done(f"Put {name} back in ~/.aws/config")
         ui.done("Narrowkey stopped and removed. Audit history is kept.")
 
     friendly(run)
