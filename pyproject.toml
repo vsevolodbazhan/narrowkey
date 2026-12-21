@@ -21,7 +21,6 @@ dependencies = [
     "botocore[crt]>=1.45.5",
     "click>=8.1",
     "mcp>=2.4.0",
-    "openai>=3.74.1",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.2",
     "typer>=0.29.5",
@@ -57,10 +56,6 @@ skips = ["tests/*.py"]
 target-version = "py315"
 line-length = 100
 
-# The proxy runs with the proxy image's python3, so keep its syntax portable.
-[tool.ruff.per-file-target-version]
-"src/narrowkey/proxy.py" = "py38"
-
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "SIM", "C4", "PT", "RUF"]
 
@@ -84,7 +79,4 @@ exclude = ["CHANGELOG.md"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers"]
-markers = [
-    "aws: live tests against a real AWS account, skipped unless configured",
-    "review: live reviewer tests through OpenRouter, skipped unless configured",
-]
+markers = ["aws: live tests against a real AWS account, skipped unless configured"]

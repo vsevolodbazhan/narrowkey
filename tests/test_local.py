@@ -12,10 +12,10 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from narrowkey.aws import Session
 from narrowkey.cli import app
 from narrowkey.local import broker, client, provider, transport
 from narrowkey.local.iam import Statement, catalog, document
+from narrowkey.local.models import Session
 from narrowkey.local.policy import Policy, grant_input, migrate
 from narrowkey.local.presentation import describe
 from narrowkey.local.schema import Error, parse

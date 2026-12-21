@@ -7,7 +7,7 @@ from functools import lru_cache
 from botocore.loaders import create_loader
 from botocore.regions import EndpointResolver
 
-from narrowkey.policy import Target
+from narrowkey.local.models import Target
 
 from . import catalog as source
 from .schema import Error, dumps, fields, require, strings

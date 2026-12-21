@@ -29,7 +29,7 @@ Use `uv run --locked narrowkey status` to check the service.
 ## Approve requests in your client
 
 Setup connects each agent that you select. A connected agent shows each Narrowkey decision in the conversation.
-Select **Approve** or **Deny**. The agent continues after your decision.
+Select **Accept** to approve or **Decline** to deny. The agent continues after your decision.
 
 For T3 Code, add the MCP server command that setup shows, for example `narrowkey mcp --client t3-code`.
 Use `narrowkey setup --agents t3-code` to see the command again. The active provider must support MCP forms.
@@ -95,7 +95,6 @@ Changes in AWS can persist after the unlock ends.
 Start with the [example policy](spec-v0.2.md#manual-start-and-custom-rules).
 Check the account, region, ceilings, automatic rules and denials before use.
 Run `narrowkey policy validate FILE`, then `narrowkey policy apply FILE` in a terminal and accept the change.
-Review mode sends the task, evidence, scope and history to OpenRouter. Do not put secrets in those fields.
 If a combined grant needs approval, check the zero-based indexes in `blocking`.
 A separate request can cover independent work. The original request stays active until it ends.
 

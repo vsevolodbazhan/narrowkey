@@ -1,10 +1,7 @@
 """Verify that documentation examples and internal links match the codebase."""
 
-import json
 import re
 from pathlib import Path
-
-from narrowkey.policy import Policy, Request, Task
 
 ROOT = Path(__file__).resolve().parent.parent
 DOC_FILES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
@@ -14,15 +11,6 @@ def slugify(heading: str) -> str:
     slug = heading.strip().lower()
     slug = re.sub(r"[^\w\s-]", "", slug)
     return re.sub(r"\s+", "-", slug)
-
-
-def test_usage_json_examples_validate():
-    text = (ROOT / "docs" / "usage.md").read_text(encoding="utf-8")
-    blocks = re.findall(r"```json\n(.*?)\n```", text, flags=re.DOTALL)
-    assert len(blocks) == 3
-    Policy.model_validate_json(blocks[0])
-    Task.model_validate_json(blocks[1])
-    Request.model_validate(json.loads(blocks[2])["request"])
 
 
 def test_markdown_relative_links_and_anchors_exist():

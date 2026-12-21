@@ -12,7 +12,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import LoginError, ProfileNotFound, SSOError, TokenRetrievalError
 
-from narrowkey.aws import Session
+from narrowkey.local.models import Session
 
 from .iam import Statement, document, regions
 from .policy import Policy, contained
