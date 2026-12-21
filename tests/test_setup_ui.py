@@ -484,3 +484,18 @@ def test_claude_desktop_is_configured_automatically(monkeypatch, tmp_path):
     integrations.install("claude-desktop", changes)
     entry = json.loads(path.read_text())["mcpServers"]["narrowkey"]
     assert entry["args"][-2:] == ["--client", "claude-desktop"]
+
+
+def test_old_manifest_still_uninstalls(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(integrations, "STATE", tmp_path / "state")
+    integrations.install("gemini", integrations.plan("gemini"))
+    skill = tmp_path / ".gemini/skills/narrowkey/SKILL.md"
+    record = tmp_path / "state/managed-gemini.json"
+    digest = json.loads(record.read_text())["files"]["~/.gemini/skills/narrowkey/SKILL.md"]
+    record.write_text(
+        json.dumps({".gemini/settings.json": "x", str(skill.relative_to(tmp_path)): digest})
+    )
+    assert integrations.remove() == []
+    assert json.loads((tmp_path / ".gemini/settings.json").read_text()) == {"mcpServers": {}}
+    assert not skill.exists()

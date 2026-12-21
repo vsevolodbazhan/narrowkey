@@ -248,7 +248,16 @@ def check():
 def manifest(name):
     path = STATE / f"managed-{name}.json"
     data = json.loads(path.read_bytes()) if path.exists() else {}
-    return data if "entries" in data else {"entries": {}, "files": {}}
+    if "entries" in data:
+        return data
+    # Earlier builds stored {path relative to home: sha256} for both files.
+    result = {"entries": {}, "files": {}}
+    for relative, digest in data.items():
+        if relative == TARGETS[name].settings:
+            result["entries"]["~/" + relative] = entry(name)
+        else:
+            result["files"]["~/" + relative] = digest
+    return result
 
 
 def paths(name):
