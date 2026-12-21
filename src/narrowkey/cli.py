@@ -9,7 +9,7 @@ from narrowkey.adapters import approve, review_model
 from narrowkey.aws import now
 from narrowkey.login import restricted_login
 from narrowkey.policy import Policy, Task
-from narrowkey.sandbox import run_agent
+from narrowkey.sandbox import run_agent, s3_hosts
 from narrowkey.server import server
 from narrowkey.store import Store
 
@@ -95,7 +95,7 @@ def run(
 ) -> None:
     """Run an isolated MCP client. Supply IMAGE -- COMMAND [ARGS...]."""
     store = Store(home)
-    task, _ = store.task(task_id)
+    task, region = store.task(task_id)
     if task.agent != agent or not ctx.args:
         raise typer.BadParameter("expected registered agent and a command after --")
     with store.transaction() as db:
@@ -111,6 +111,5 @@ def run(
         "--home",
         str(home),
     ]
-    raise typer.Exit(
-        run_agent(image, ctx.args, serve_args, allow_host or (), pass_env or (), proxy_image)
-    )
+    hosts = (*s3_hosts(task, region), *(allow_host or ()))
+    raise typer.Exit(run_agent(image, ctx.args, serve_args, hosts, pass_env or (), proxy_image))

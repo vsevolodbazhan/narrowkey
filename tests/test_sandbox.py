@@ -1,7 +1,31 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from narrowkey import sandbox
-from narrowkey.policy import Denied
+from narrowkey.policy import Denied, Scope, Target, Task
+
+
+def test_s3_hosts_cover_regional_and_bucket_endpoints():
+    task = Task(
+        id="t1",
+        user="arn:aws:sts::123456789012:assumed-role/Example/user",
+        agent="reader",
+        instruction="Inspect logs",
+        deadline=datetime(2030, 1, 1, tzinfo=UTC) + timedelta(minutes=10),
+        scopes=(
+            Scope(target=Target(bucket="b-bucket", kind="prefix", path="logs/"), actions=("read",)),
+            Scope(target=Target(bucket="a-bucket", kind="prefix", path="raw/"), actions=("list",)),
+            Scope(
+                target=Target(bucket="b-bucket", kind="prefix", path="other/"), actions=("read",)
+            ),
+        ),
+    )
+    assert sandbox.s3_hosts(task, "eu-north-1") == (
+        "s3.eu-north-1.amazonaws.com",
+        "a-bucket.s3.eu-north-1.amazonaws.com",
+        "b-bucket.s3.eu-north-1.amazonaws.com",
+    )
 
 
 def test_offline_agent_has_no_network_and_no_passed_values():

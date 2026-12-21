@@ -10,7 +10,7 @@ from typing import Literal
 
 from narrowkey.policy import Decision, Denied, Model, Scope, Task
 
-type Stage = Literal["task", "policy", "limits", "approval", "issuance", "stale", "grant", "s3"]
+type Stage = Literal["task", "policy", "limits", "approval", "issuance", "stale"]
 
 
 class Attempt(Model):

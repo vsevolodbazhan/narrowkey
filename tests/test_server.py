@@ -1,11 +1,9 @@
 import asyncio
-import io
 import os
-from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
-from conftest import BUCKET, MANIFEST, RUN, request
+from conftest import BUCKET, MANIFEST, REGION, RUN, request
 from mcp.server.mcpserver.exceptions import ToolError
 from typer.testing import CliRunner
 
@@ -13,68 +11,59 @@ from narrowkey import server
 from narrowkey.cli import app
 
 
-def test_private_relay(rig, monkeypatch):
+def test_request_access_returns_stage_three_credentials(rig):
     broker = rig.start()
     mcp = server.server(broker)
-    s3 = Mock()
-    clients = []
 
-    def client(service, region, session):
-        assert service == "s3"
-        assert region == broker.region
-        assert session.layers == 3
-        clients.append(session)
-        return s3
-
-    monkeypatch.setattr(server, "client", client)
+    tools = asyncio.run(mcp.list_tools())
+    assert {tool.name for tool in tools} == {"request_access"}
 
     def call(tool, **args):
         return asyncio.run(mcp.call_tool(tool, args))
 
-    with pytest.raises(ToolError):
-        call("read_object", handle="unknown", key=MANIFEST)
     rig.parents()
     req = request(MANIFEST)
     rig.grant(req)
     result = call("request_access", request=req.model_dump(mode="json"))
+    creds = result.structured_content
+    assert set(creds) == {
+        "access_key_id",
+        "secret_access_key",
+        "session_token",
+        "region",
+        "expires",
+    }
+    assert creds["access_key_id"] == "ASIA" + "3" * 16
+    assert creds["secret_access_key"].startswith("secret-3-")
+    assert creds["session_token"].startswith("token-3-")
+    assert creds["region"] == REGION
     assert rig.root.secret not in str(result)
     assert rig.root.token not in str(result)
-    handle = result.structured_content["handle"]
+
     with pytest.raises(ToolError):
-        call("list_prefix", handle=handle, prefix=RUN)
-    with pytest.raises(ToolError):
-        call("read_object", handle=handle, key=RUN + "sibling")
-    assert not clients
-    s3.get_object.return_value = {"Body": io.BytesIO(b"data"), "ServerSideEncryption": "AES256"}
-    assert "ZGF0YQ==" in str(call("read_object", handle=handle, key=MANIFEST))
-    s3.get_object.assert_called_once_with(Bucket=BUCKET, Key=MANIFEST, Range="bytes=0-1048575")
-    s3.get_object.return_value = {"Body": io.BytesIO(b"data"), "ServerSideEncryption": "aws:kms"}
-    with pytest.raises(ToolError):
-        call("read_object", handle=handle, key=MANIFEST)
-    req = request(RUN, "list")
-    rig.grant(req, 2)
-    listing = call("request_access", request=req.model_dump(mode="json")).structured_content[
-        "handle"
+        call("request_access", request=request("outside/").model_dump(mode="json"))
+    assert [(d.stage, d.scope and d.scope.target.path) for d in rig.denials()] == [
+        ("policy", "outside/"),
     ]
-    with pytest.raises(ToolError):
-        call("read_object", handle=listing, key=MANIFEST)
-    s3.list_objects_v2.return_value = {"Contents": [{"Key": MANIFEST}]}
-    assert MANIFEST in str(call("list_prefix", handle=listing, prefix=RUN))
-    s3.list_objects_v2.assert_called_once_with(Bucket=BUCKET, Prefix=RUN)
-    rig.at += timedelta(seconds=300)
-    with pytest.raises(ToolError):
-        call("list_prefix", handle=listing, prefix=RUN)
-    assert [(d.stage, d.scope and d.scope.target.path, d.detail) for d in rig.denials()] == [
-        ("grant", None, "unknown handle for read"),
-        ("grant", RUN, "outside grant"),
-        ("grant", RUN + "sibling", "outside grant"),
-        ("s3", MANIFEST, "unsupported encryption"),
-        ("grant", MANIFEST, "outside grant"),
-        ("grant", RUN, "expired"),
-    ]
+
     for path in rig.store.directory.iterdir():
-        assert rig.root.secret.encode() not in path.read_bytes()
-        assert rig.root.token.encode() not in path.read_bytes()
+        data = path.read_bytes()
+        assert rig.root.secret.encode() not in data
+        assert rig.root.token.encode() not in data
+        assert creds["secret_access_key"].encode() not in data
+        assert creds["session_token"].encode() not in data
+
+
+def test_server_refuses_non_stage_three_session(rig):
+    broker = Mock()
+    broker.region = REGION
+    broker.issue.return_value = rig.root.model_copy(update={"layers": 2})
+    mcp = server.server(broker)
+
+    with pytest.raises(ToolError):
+        asyncio.run(
+            mcp.call_tool("request_access", {"request": request(RUN).model_dump(mode="json")})
+        )
 
 
 def register(rig, tmp_path):
@@ -105,11 +94,27 @@ def test_docker_boundary(rig, tmp_path, monkeypatch):
     monkeypatch.setenv("AWS_WEB_IDENTITY_TOKEN_FILE", str(tmp_path / "task.json"))
     probe = """
 import json, os, socket, sys
+from urllib.parse import urlsplit
 assert os.geteuid()==65534
 assert not os.path.exists('/root/.aws') and not os.path.exists('/tmp/.aws')
 assert not os.path.exists(sys.argv[1]) and not os.path.exists('/var/run/docker.sock')
 assert [k for k in os.environ if k.startswith('AWS_')]==['AWS_EC2_METADATA_DISABLED']
-assert socket.if_nameindex()==[(1,'lo')]
+proxy=urlsplit(os.environ['HTTPS_PROXY'])
+def tunnel(authority):
+    s=socket.create_connection((proxy.hostname, proxy.port), timeout=20)
+    s.sendall(('CONNECT %s HTTP/1.1\\r\\n\\r\\n' % authority).encode())
+    status=s.recv(200).split(b'\\r\\n')[0]
+    s.close()
+    return status
+for refused in ('example.org:443','other.s3.eu-north-1.amazonaws.com:443','169.254.169.254:443'):
+    assert tunnel(refused)==b'HTTP/1.1 403 Forbidden', refused
+for address in (('1.1.1.1',443),('example.com',443)):
+    try:
+        socket.create_connection(address, timeout=5).close()
+    except OSError:
+        pass
+    else:
+        raise AssertionError(address)
 def rpc(method, params, i):
     msg=dict(jsonrpc="2.0",method=method,params=params)
     if i: msg['id']=i
@@ -119,7 +124,7 @@ rpc('initialize',{'protocolVersion':'2025-06-18','capabilities':{},
                   'clientInfo':{'name':'probe','version':'1'}},1)
 rpc('notifications/initialized',{},None)
 tools=rpc('tools/list',{},2)['tools']
-assert {x['name'] for x in tools}=={'request_access','list_prefix','read_object'}
+assert {x['name'] for x in tools}=={'request_access'}
 call={'name':'request_access','arguments':{'request':json.loads(sys.argv[2])}}
 assert rpc('tools/call',call,3)['isError']
 print('isolated',file=sys.stderr)
@@ -152,7 +157,7 @@ def test_docker_egress_allowlist(rig, tmp_path, monkeypatch):
     runner = register(rig, tmp_path)
     monkeypatch.setenv("NARROWKEY_PROBE_VALUE", "passed")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", rig.root.secret)
-    probe = """
+    probe = f"""
 import os, socket, sys
 from urllib.parse import urlsplit
 assert os.environ['NARROWKEY_PROBE_VALUE']=='passed'
@@ -164,7 +169,12 @@ def tunnel(authority):
     status=s.recv(200).split(b'\\r\\n')[0]
     s.close()
     return status
-assert tunnel('example.com:443')==b'HTTP/1.1 200 Connection established', tunnel('example.com:443')
+for allowed in (
+    'example.com:443',
+    's3.{REGION}.amazonaws.com:443',
+    '{BUCKET}.s3.{REGION}.amazonaws.com:443',
+):
+    assert tunnel(allowed)==b'HTTP/1.1 200 Connection established', allowed
 for refused in ('example.org:443','example.com:80','169.254.169.254:443'):
     assert tunnel(refused)==b'HTTP/1.1 403 Forbidden', refused
 for address in (('1.1.1.1',443),('example.com',443)):

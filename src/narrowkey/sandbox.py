@@ -16,7 +16,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from narrowkey import proxy
-from narrowkey.policy import Denied
+from narrowkey.policy import Denied, Task
 
 HOST = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
@@ -30,6 +30,15 @@ HARDENING = [
     "--security-opt=no-new-privileges",
     "--user=65534:65534",
 ]
+
+
+def s3_hosts(task: Task, region: str) -> tuple[str, ...]:
+    """Return the regional S3 endpoints needed for the task's buckets."""
+    buckets = sorted({scope.target.bucket for scope in task.scopes})
+    return (
+        f"s3.{region}.amazonaws.com",
+        *(f"{bucket}.s3.{region}.amazonaws.com" for bucket in buckets),
+    )
 
 
 def validate(image: str, hosts: Sequence[str], names: Sequence[str]) -> None:

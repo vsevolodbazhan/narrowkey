@@ -123,8 +123,8 @@ class Rig:
                 "SessionInfo": {"ScopedSessionId": "id-of-session", "Arn": ARN},
                 "Credentials": {
                     "AccessKeyId": "ASIA" + str(layer) * 16,
-                    "SecretAccessKey": self.root.secret,
-                    "SessionToken": self.root.token,
+                    "SecretAccessKey": f"secret-{layer}-{secrets.token_hex(8)}",
+                    "SessionToken": f"token-{layer}-{secrets.token_hex(8)}",
                     "Expiration": self.at + timedelta(seconds=seconds),
                 },
             },

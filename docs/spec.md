@@ -109,9 +109,9 @@ The broker issues nothing when [STS limits](https://docs.aws.amazon.com/IAM/late
 
 ### Agent sandbox
 
-Run the agent in a sandbox with no AWS credentials, profiles, SSO caches, or web identity tokens. Also block instance metadata endpoints and access to Narrowkey policy files.
+Run the agent in a sandbox with no inherited AWS credentials, profiles, SSO caches, or web identity tokens. Also block instance metadata endpoints and access to Narrowkey policy files.
 
-By default, the sandbox has no network access. When an AI agent needs a model API, route its traffic through an HTTPS `CONNECT` proxy on an internal network. The proxy must allow only configured hosts on port 443. The proxy must reject all private, loopback, link-local, multicast, and metadata IP addresses.
+Connect the sandbox to an internal network with no direct route out. Route traffic through an HTTPS `CONNECT` proxy on port 443. The proxy must allow only the task S3 endpoints and configured model API hosts. The proxy must reject all private, loopback, link-local, multicast, and metadata IP addresses.
 
 ## Audit and emergency credential revoke
 
@@ -123,7 +123,7 @@ On each stage-3 STS call, set `ScopedSessionDescription` to `task:<id>:grant:<n>
 - Requested scope, policy decision, and policy digest.
 - Expiry time, status (`pending`, `unknown`, `issued`, or `failed`), and issued access key ID when known.
 
-Record each denied request and each denied read or list operation. Record its timestamp, stage, optional detail, and requested scope when valid. Store denied records separately from attempts so they do not count against task limits. Do not log AWS secrets or session tokens.
+Record each denied request with its timestamp, stage, optional detail, and requested scope when valid. Store denied records separately from attempts so they do not count against task limits. Do not log AWS secrets or session tokens.
 
 Narrowkey does not use AWS CloudTrail. Task registration, grant issue, and local audit need no CloudTrail permissions.
 

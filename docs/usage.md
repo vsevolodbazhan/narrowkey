@@ -129,27 +129,29 @@ Use a trusted local Docker image. Make sure that the image meets these condition
 
 The launcher applies these sandbox controls to the container:
 
-- Disables network access (`--network=none`) by default.
+- Connects the container to an internal Docker network with no external route.
 - Mounts no host directories.
 - Sets a read-only root filesystem with a 64 MiB temporary `/tmp` mount (`nosuid`, `nodev`, `noexec`).
 - Runs as UID and GID `65534` with all Linux capabilities dropped and `no-new-privileges` enabled.
 - Limits process count to 128 and sets `AWS_EC2_METADATA_DISABLED=true`.
 - Escapes and prefixes container `stderr` lines with `agent>` on the host. This prevents fake approval prompts and terminal control codes.
 
-### Allow model API access through the egress proxy
+### Allow S3 and model API access through the egress proxy
 
-Most AI agents need access to a model API. Use `--allow-host` to allow exact HTTPS hostnames. Use `--pass-env` to pass host environment variables by name:
+`narrowkey run` starts a hardened proxy container as the only exit from the internal Docker network. Narrowkey sets `HTTPS_PROXY` in the agent container.
+
+By default, the proxy allows only the regional S3 endpoints for the task (`s3.<region>.amazonaws.com` and `<bucket>.s3.<region>.amazonaws.com`).
+
+Most AI agents also need access to a model API. Use `--allow-host` to allow exact HTTPS hostnames. Use `--pass-env` to pass host environment variables by name:
 
 ```sh
 uv run narrowkey run investigate-42 reader my-agent-image \
   --allow-host openrouter.ai --pass-env OPENROUTER_API_KEY -- /app/agent
 ```
 
-If you pass one or more `--allow-host` options, Narrowkey creates an internal Docker network with no external route. Narrowkey starts a hardened proxy container as the only exit from that network. Narrowkey also sets `HTTPS_PROXY` in the agent container.
-
 The proxy container applies these controls:
 
-- Tunnels only HTTP `CONNECT` requests on port 443 to hosts in `--allow-host`.
+- Tunnels only HTTP `CONNECT` requests on port 443 to the task S3 hosts and `--allow-host` values.
 - Rejects all other methods, ports, and hosts.
 - Rejects any host that resolves to a private, loopback, link-local, multicast, or metadata IP address.
 - Runs `python3` from the agent image, or from the image set with `--proxy-image`.
@@ -170,9 +172,9 @@ Possession of the private stdio pipe authenticates the agent for that task.
 
 **WARNING:** Do not let the agent start `narrowkey serve`, select CLI arguments, or share the stdio pipe with another task.
 
-## MCP tools
+## MCP tool
 
-The MCP server exposes three tools to the agent: `request_access`, `read_object`, and `list_prefix`.
+The MCP server exposes one tool to the agent: `request_access`.
 
 ### Request access
 
@@ -190,26 +192,17 @@ After MCP initialization, call `request_access` with these arguments:
 }
 ```
 
-If the broker approves the request, `request_access` returns a `handle` and an `expires` timestamp. The handle stays valid only on the current MCP connection. The agent does not receive AWS credentials.
+If the broker approves the request, `request_access` returns stage-3 AWS STS credentials:
 
-### Read an object
+- `access_key_id`
+- `secret_access_key`
+- `session_token`
+- `region`
+- `expires`
 
-Call `read_object(handle, key, offset=0)` with a read grant handle.
+The agent passes these temporary credentials to its S3 client (for example, `boto3`, DuckDB, PyArrow, or AWS CLI). To list a prefix, request a separate grant with `kind` set to `prefix`, `path` that ends with `/`, and `actions` set to `["list"]`.
 
-- `key` must be a literal S3 object key covered by the grant.
-- `offset` is the byte offset to start from (default `0`).
-- The tool returns up to 1 MiB of base64-encoded object data.
-- The tool checks that S3 reports `AES256` (SSE-S3) encryption.
-
-### List a prefix
-
-Request a separate grant with `kind` set to `prefix`, `path` that ends with `/`, and `actions` set to `["list"]`. Then call `list_prefix(handle, prefix, continuation=None)`.
-
-- `prefix` must be a literal S3 prefix that ends with `/` and falls inside the grant.
-- The tool returns a JSON object with `keys` (a list of object keys) and `next` (a continuation token or `null`).
-- Pass `next` as `continuation` to get the next page.
-
-For both `read_object` and `list_prefix`, the host checks the handle, scope, and expiry time. The host then calls S3 with the stage-3 credentials for that handle. If the MCP server restarts, live handles do not work. Task limits, audit history, and capacity reservations stay in SQLite.
+If the MCP server restarts, already issued credentials stay valid until they expire. Task limits, audit history, and capacity reservations stay in SQLite.
 
 ## Audit and close a task
 
@@ -242,8 +235,6 @@ Each denied request shows `"status": "denied"`, a timestamp (`at`), `scope` when
 | `approval` | Human or reviewer model did not approve the request. |
 | `issuance` | AWS STS rejected the call (error code is in `detail`). |
 | `stale` | Policy or task history changed during review. |
-| `grant` | Handle is unknown or expired, or the path is outside the grant. |
-| `s3` | AWS S3 rejected the call or encryption is not `AES256`. |
 
 Denied requests do not count against task limits.
 
