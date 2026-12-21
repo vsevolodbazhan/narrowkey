@@ -415,6 +415,20 @@ def change_profile(info, policy):
         decisions(new["Account"], region)
 
 
+def offer_new_agents(current, agent, skip):
+    """Offer installed agent configs that are not connected, then finish."""
+    selected, plans = current, {}
+    fresh = [] if agent or skip else unconnected(current)
+    if fresh:
+        typer.echo(f"\n  Not connected yet: {', '.join(integrations.label(n) for n in fresh)}")
+        selected, plans = agents(current, extra=fresh)
+        skipped([n for n in fresh if n not in selected])
+    if plans:
+        typer.echo()
+        connected(selected, plans)
+    finish(selected)
+
+
 def rerun(info, policy, agent, skip, shown):
     home = info["home"]
     try:
@@ -426,7 +440,7 @@ def rerun(info, policy, agent, skip, shown):
         typer.echo()
         ui.warn(f"The {literal(info['profile'])} profile is no longer in ~/.aws/config.")
         change_profile(info, policy)
-        finish(configured(info.get("clients")))
+        offer_new_agents(configured(info.get("clients")), agent, skip)
         return
     if policy.get("reviewer") and not info.get("reviewer_key"):
         owner("policy_apply", candidate=dumps(policy), key=wizard.reviewer_key())

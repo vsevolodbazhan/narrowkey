@@ -739,6 +739,29 @@ def test_rerun_with_a_deleted_profile_offers_the_picker(broker, monkeypatch):
     assert broker.dispatch("status", {}, AGENT)["profile"] == "work"
 
 
+def test_deleted_profile_path_still_offers_new_agents(broker, monkeypatch, tmp_path):
+    keys(monkeypatch, ENTER, ENTER)
+    assert run("--no-agents")[0].exit_code == 0
+    broker.invalidate(True)
+    personal = tmp_path / "home/.claude-personal"
+    personal.mkdir(parents=True)
+    (personal / ".claude.json").write_text("{}")
+    monkeypatch.setattr(integrations, "installed", lambda n: n == "claude-code:~/.claude-personal")
+    original = provider.call
+
+    def call(**payload):
+        if payload.get("profile") == "narrowkey":
+            raise Error("profile_not_found")
+        return original(**payload)
+
+    monkeypatch.setattr(provider, "call", call)
+    keys(monkeypatch, DOWN, ENTER, ENTER)  # choose "work", accept the agent picker
+    result, out = run(input="\n")
+    assert result.exit_code == 0, out
+    assert "Not connected yet: Claude Code (~/.claude-personal)" in out
+    assert "✓ Claude Code (~/.claude-personal) connected" in out
+
+
 FAKE_AWS = """#!/bin/sh
 # Stand-in for aws login: print what the real CLI prints and write the profile.
 echo "Attempting to open the login page for us-east-1 in your default browser."
