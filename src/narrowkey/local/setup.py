@@ -450,11 +450,6 @@ def rerun(info, policy, agent, skip, shown):
         change_profile(info, policy)
         offer_new_agents(configured(info.get("clients")), agent, skip)
         return
-    if policy.get("reviewer") and not info.get("reviewer_key"):
-        if key := wizard.reviewer_key(optional=True):
-            owner("policy_apply", candidate=dumps(policy), key=key)
-        else:
-            ui.warn("The AI reviewer has no key, so you decide each request until you add one.")
     clients = info.get("clients") or []
     if not shown:
         summary(who, home, policy, clients)
@@ -482,10 +477,24 @@ def rerun(info, policy, agent, skip, shown):
         decisions(who["Account"], home)
     elif choice == 3:
         selected, plans = agents(current, agent)
+    if choice != 2:
+        restore_reviewer_key()
     if plans or any(n in MANUAL for n in selected if n not in current):
         typer.echo()
         connected(selected, plans)
     finish(selected)
+
+
+def restore_reviewer_key():
+    """A restart forgets the key. Ask after the menu, so a Decisions change comes first."""
+    policy = safe_policy()
+    if not policy.get("reviewer") or rpc("status").get("reviewer_key"):
+        return
+    typer.echo()
+    if key := wizard.reviewer_key(optional=True):
+        owner("policy_apply", candidate=dumps(policy), key=key)
+    else:
+        ui.warn("The AI reviewer has no key, so you decide each request until you add one.")
 
 
 def setup(agent, skip):

@@ -987,9 +987,18 @@ def test_rerun_without_the_reviewer_key_can_skip_it(broker, monkeypatch):
     broker.invalidate(True)  # a restart signs out and forgets the key
     wizard.GIVEN.clear()  # a new setup run
     keys(monkeypatch, ENTER)  # "Nothing" to change
-    result, out = run("--no-agents", input="\n")
+    result, out = run(input="\n")
     assert result.exit_code == 0, out
     assert "OpenRouter key (Enter to skip):" in out
     assert "! The AI reviewer has no key, so you decide each request" in out
+    assert out.index("What do you want to change?") < out.index("OpenRouter key")
     assert "Setup complete" in out
     assert not broker.key
+    # Switching Decisions away from the reviewer never asks for the key.
+    broker.invalidate(True)
+    wizard.GIVEN.clear()
+    keys(monkeypatch, DOWN, DOWN, ENTER, ENTER)  # Decisions, then "Ask me each time"
+    result, out = run()
+    assert result.exit_code == 0, out
+    assert "OpenRouter" not in out
+    assert broker.policy.default == "ask"
