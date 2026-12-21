@@ -62,13 +62,8 @@ def local(tmp_path, monkeypatch):
     )
     b.owner = True
     b.owner_tty = "pts/9"
-    login = b.dispatch("login", {"profile": "test", "home": HOME}, PEER)
-    assert login["status"] == "pending"
-    assert respond(b)["status"] == "pending"
-    assert b.challenge()["confirm_identity"] == IDENTITY
-    assert respond(b)["result"] == IDENTITY
-    b.dispatch("policy_apply", {"candidate": YAML}, PEER)
-    assert respond(b)["result"]["applied"] is True
+    assert b.sign_in("test", HOME, False) == IDENTITY
+    assert b.owner_policy(YAML, None)["applied"] is True
     yield b
     b.db.close()
 
@@ -470,25 +465,27 @@ Path(os.environ["HOME"],"path").write_text(str(config))
             worker.join(timeout=3)
 
 
-def test_owner_pairing_and_restart(tmp_path):
-    import secrets
-
+def test_owner_terminal_and_restart(tmp_path, monkeypatch):
+    monkeypatch.setattr(provider, "call", lambda **kwargs: IDENTITY)
     path = tmp_path / "journal.sqlite"
     b = broker.Broker(path)
-    code = secrets.token_hex(24)
-    conn = object()
-    assert transport.admin(b, conn, PEER, "enrol", {"code": code})["enrolled"]
-    assert code not in b.get("verifier")
-    with pytest.raises(Error, match="already_enrolled"):
-        transport.admin(b, conn, PEER, "enrol", {"code": code})
-    for _ in range(5):
-        with pytest.raises(Error, match="pairing_failed"):
-            transport.admin(b, conn, PEER, "pair", {"code": secrets.token_hex(24)})
+    terminal = object()
+    with pytest.raises(Error, match="terminal_required"):
+        transport.admin(b, terminal, (123, "??"), "pair", {})
+    assert transport.admin(b, terminal, PEER, "pair", {})["paired"]
+    with pytest.raises(Error, match="already_paired"):
+        transport.admin(b, object(), (124, "pts/4"), "pair", {})
+    with pytest.raises(Error, match="not_paired"):
+        transport.admin(b, object(), (124, "pts/4"), "next", {})
+    transport.admin(b, terminal, PEER, "sign_in", {"profile": "test", "home": HOME})
+    transport.admin(b, terminal, PEER, "clients", {"names": ["codex"]})
+    with pytest.raises(Error):
+        transport.admin(b, terminal, PEER, "clients", {"names": ["../bad"]})
     b.db.close()
     b = broker.Broker(path)
-    with pytest.raises(Error, match="rate_limited"):
-        transport.admin(b, conn, PEER, "pair", {"code": code})
     assert b.login is None
+    assert b.get("login")["principal"] == IDENTITY
+    assert b.trusted() == {"codex"}
     b.db.close()
 
 
@@ -606,25 +603,24 @@ def test_catalog_refresh(local, monkeypatch, tmp_path):
         catalog.cache_clear()
 
 
-@pytest.mark.parametrize("name", ["codex", "claude", "opencode", "gemini"])
+@pytest.mark.parametrize("name", ["codex", "claude-code", "opencode", "gemini"])
 def test_setup_integrations(monkeypatch, tmp_path, name):
     from narrowkey.local import integrations as targets
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(targets, "STATE", tmp_path / "state")
-    monkeypatch.setattr("typer.confirm", lambda *a, **kw: True)
-    monkeypatch.setattr(targets, "check", lambda: ["get_task"])
-    folder, settings, _ = targets.TARGETS[name]
+    folder, settings, _, _ = targets.TARGETS[name]
     path = tmp_path / settings
     path.parent.mkdir(parents=True, exist_ok=True)
     original = b'custom = "keep"\n' if name == "codex" else b'{"custom":"keep"}'
     path.write_bytes(original)
-    targets.install(name)
+    targets.install(name, targets.plan(name))
     skill = tmp_path / folder / "narrowkey/SKILL.md"
     assert skill.read_bytes() == targets.SKILL.read_bytes()
     one = path.read_bytes()
     assert b"keep" in one
-    targets.install(name)
+    assert b"--client" in one
+    assert targets.plan(name) == {}
     assert path.read_bytes() == one
     skill.write_text("custom")
     targets.remove()
@@ -638,14 +634,19 @@ def test_integration_rollback(monkeypatch, tmp_path):
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(targets, "STATE", tmp_path / "state")
-    monkeypatch.setattr("typer.confirm", lambda *a, **kw: True)
+    changes = targets.plan("codex")
+    original = targets.write
+    calls = []
 
-    def fail():
-        raise Error("offline")
+    def write(path, raw):
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        original(path, raw)
 
-    monkeypatch.setattr(targets, "check", fail)
-    with pytest.raises(Error, match="offline"):
-        targets.install("codex")
+    monkeypatch.setattr(targets, "write", write)
+    with pytest.raises(OSError, match="disk full"):
+        targets.install("codex", changes)
     assert not (tmp_path / ".codex/config.toml").exists()
     assert not (tmp_path / ".agents/skills/narrowkey/SKILL.md").exists()
 
@@ -679,21 +680,6 @@ def test_cli_repeated_options(args):
     assert CliRunner().invoke(app, args).exit_code == 2
 
 
-def test_setup_does_not_reenrol_or_reset(monkeypatch, local):
-    from narrowkey.local import setup
-
-    b = local
-    b.put("verifier", "existing")
-    monkeypatch.setattr(setup, "interactive", lambda: None)
-    monkeypatch.setattr(setup, "rpc", lambda op, **kw: b.dispatch(op, kw, PEER))
-    original = b.policy
-    setup.setup(None, True)
-    setup.setup(None, True)
-    assert b.policy is original
-    assert b.get("verifier") == "existing"
-    assert not b.pending
-
-
 def test_second_broker_preserves_state(tmp_path, monkeypatch):
     import fcntl
 
@@ -711,30 +697,6 @@ def test_second_broker_preserves_state(tmp_path, monkeypatch):
         os.umask(old)
 
 
-def test_legacy_desktop_state_requires_recovery_code(tmp_path):
-    import secrets
-
-    b = broker.Broker(tmp_path / "recovery.sqlite")
-    code = secrets.token_hex(24)
-    b.put("verifier", transport.verifier(code))
-    b.put("channel", "desktop")
-    with pytest.raises(Error, match="pairing_failed"):
-        transport.admin(b, object(), PEER, "pair", {"code": secrets.token_hex(24)})
-    assert b.owner is None
-    terminal = object()
-    transport.admin(b, terminal, PEER, "pair", {"code": code})
-    assert b.owner is terminal
-    assert b.get("channel") == "terminal"
-    b.db.close()
-
-
-def pairing(b):
-    msg = b.challenge()
-    args = {key: msg[key] for key in ("nonce", "request_id")}
-    assert transport.admin(b, b.owner, PEER, "pair_client", args)["started"]
-    return args
-
-
 @pytest.mark.parametrize("mode", ["legacy", "auto"])
 def test_mcp_forms(local, monkeypatch, mode):
     from mcp import Client, types
@@ -747,37 +709,26 @@ def test_mcp_forms(local, monkeypatch, mode):
         return b.dispatch(op, kw, PEER)
 
     monkeypatch.setattr(inline, "rpc", invoke)
+    b.set_clients(["codex"])
     prompts = []
-    args = {}
 
     async def form(context, params):
         prompts.append(params.message)
         if len(prompts) == 1:
-            code = re.search(r"Enter (\d{6})", params.message)
-            assert code
-            assert transport.admin(b, b.owner, PEER, "pair_client", {**args, "code": code[1]})[
-                "matched"
-            ]
             return types.ElicitResult(action="accept", content={"decision": "Approve task"})
         return types.ElicitResult(action="cancel")
 
     async def run():
-        async with Client(client.mcp_server(), mode=mode, elicitation_callback=form) as host:
+        server = client.mcp_server("codex")
+        async with Client(server, mode=mode, elicitation_callback=form) as host:
             async with asyncio.timeout(5):
-                call = asyncio.create_task(host.call_tool("create_task", {"request": TASK}))
-                while not b.pending and not call.done():
-                    await asyncio.sleep(0.01)
-                if b.pending:
-                    args.update(pairing(b))
-                response = await call
+                b.disconnect()
+                response = await host.call_tool("create_task", {"request": TASK})
                 assert not response.is_error, response.content
                 assert isinstance(response.content[0], types.TextContent)
                 result = json.loads(response.content[0].text)
                 assert result["status"] == "accepted", result
-                assert len(b.clients) == 1
                 assert "nonce" not in str(result)
-                assert "comparison" not in str(result)
-                b.disconnect()
                 grant = {**COMBINED, "task_id": result["result"]["task_id"]}
                 response = await host.call_tool("request_access", {"request": grant})
                 assert isinstance(response.content[0], types.TextContent)
@@ -785,83 +736,66 @@ def test_mcp_forms(local, monkeypatch, mode):
                 assert not b.grants
                 assert len(prompts) == 2
                 assert TASK["goal"] in prompts[0]
+                assert "Client    codex" in prompts[0]
                 for statement in COMBINED["statements"]:
                     assert statement["actions"][0] in prompts[1]
-                assert "Enter " not in prompts[1]
                 assert not b.challenge()
 
     asyncio.run(run())
 
 
-def adapter(b, session, method, params, peer=PEER):
+def adapter(b, session, method, params, peer=PEER, name="codex"):
     return b.dispatch(
-        "mcp", {"session": session, "name": "Example", "method": method, "params": params}, peer
+        "mcp", {"session": session, "name": name, "method": method, "params": params}, peer
     )
 
 
-@pytest.mark.parametrize("match", [True, False])
-def test_client_pairing_requires_both_decisions(local, match):
+def test_connected_client_decides_inline(local):
     import secrets
 
     b = local
+    b.set_clients(["codex"])
     session = secrets.token_hex(32)
     other = secrets.token_hex(32)
     rid = adapter(b, session, "create_task", TASK)["request_id"]
     poll = {"request_id": rid}
-    assert adapter(b, session, "poll", poll) == {"waiting": True}
-    with pytest.raises(Error, match="not_paired"):
-        transport.admin(b, object(), PEER, "pair_client", poll)
+    assert not b.challenge()  # nothing reaches the owner terminal
     with pytest.raises(Error):
         adapter(b, session, "unlock", {"global": True})
-    args = pairing(b)
     assert "challenge" not in adapter(b, other, "poll", poll)
     assert "challenge" not in adapter(b, session, "poll", poll, (44, "pts/4"))
-    shown = adapter(b, session, "poll", poll)
+    msg = adapter(b, session, "poll", poll)["challenge"]
+    assert msg["client_name"] == "codex"
     assert "challenge" not in adapter(b, session, "poll", poll)
-    assert not b.challenge()
-    assert "nonce" not in b.status(rid)
-    answer = {**args, "allow": True}
+    answer = {"request_id": rid, "nonce": msg["nonce"], "allow": True}
     assert adapter(b, other, "answer", answer)["status"] == "pending"
-    assert not b.pending[rid].get("accepted")
-    assert adapter(b, session, "answer", answer)["status"] == "pending"
-    assert not b.tasks
-    assert not b.clients
-    with pytest.raises(Error, match="expired"):
-        adapter(b, session, "answer", answer)
-    code = shown["comparison"] if match else "wrong"
-    assert (
-        transport.admin(b, b.owner, PEER, "pair_client", {**args, "code": code})["matched"] is match
-    )
-    assert len(b.tasks) == len(b.clients) == int(match)
+    assert adapter(b, session, "answer", answer)["status"] == "accepted"
+    assert adapter(b, session, "answer", answer)["status"] == "accepted"  # replay changes nothing
+    assert len(b.tasks) == 1
     assert session not in str(b.db.execute("select entry from events").fetchall())
-    if match:
-        b.disconnect()
-        assert adapter(b, other, "create_task", TASK)["error"] == "owner_offline"
-        assert b.dispatch("create_task", TASK, PEER)["error"] == "owner_offline"
-        rid = adapter(b, session, "create_task", TASK)["request_id"]
-        msg = adapter(b, session, "poll", {"request_id": rid})["challenge"]
-        assert msg["operation"] == "task"
-        b.dispatch("lock", {}, PEER)
-        assert not b.clients
-        stale = {"request_id": rid, "nonce": msg["nonce"], "allow": True}
-        assert adapter(b, session, "answer", stale)["status"] == "cancelled"
+    b.disconnect()
+    assert adapter(b, other, "create_task", TASK, name="unknown")["error"] == "owner_offline"
+    assert b.dispatch("create_task", TASK, PEER)["error"] == "owner_offline"
+    rid = adapter(b, session, "create_task", TASK)["request_id"]
+    msg = adapter(b, session, "poll", {"request_id": rid})["challenge"]
+    b.set_clients([])
+    stale = {"request_id": rid, "nonce": msg["nonce"], "allow": True}
+    assert adapter(b, session, "answer", stale)["error"] == "not_connected"
 
 
 def test_form_unavailable_returns_to_owner(local):
     import secrets
 
     b = local
+    b.set_clients(["codex"])
     session = secrets.token_hex(32)
     rid = adapter(b, session, "create_task", TASK)["request_id"]
-    args = pairing(b)
-    adapter(b, session, "poll", {"request_id": rid})
+    shown = adapter(b, session, "poll", {"request_id": rid})["challenge"]
     assert adapter(b, session, "fallback", {"request_id": rid})["status"] == "pending"
-    assert not b.pair_client({**args, "code": "123456"}).get("matched")
     terminal = b.challenge()
     assert "client_name" not in terminal
-    assert terminal["nonce"] != args["nonce"]
+    assert terminal["nonce"] != shown["nonce"]
     assert respond(b)["status"] == "accepted"
-    assert not b.clients
 
 
 def test_mcp_without_forms_uses_terminal(local, monkeypatch):
@@ -909,7 +843,7 @@ def test_mcp_lock_during_automatic_issuance(local, monkeypatch):
     assert not b.grants
 
 
-def test_mcp_stdio_pairing(local):
+def test_mcp_stdio_connected_client(local):
     import sys
     from tempfile import TemporaryDirectory
 
@@ -918,34 +852,26 @@ def test_mcp_stdio_pairing(local):
     b = local
 
     async def host(home):
-        args = {}
-
         async def form(context, params):
-            code = re.search(r"Enter (\d{6})", params.message)
-            if code:
-                assert transport.admin(b, b.owner, PEER, "pair_client", {**args, "code": code[1]})[
-                    "matched"
-                ]
+            task = "New task" in params.message
             return types.ElicitResult(
-                action="accept", content={"decision": "Approve task" if code else "Approve once"}
+                action="accept", content={"decision": "Approve task" if task else "Approve once"}
             )
 
         server = StdioServerParameters(
-            command=sys.executable, args=["-I", "-m", "narrowkey", "mcp"], env={"HOME": home}
+            command=sys.executable,
+            args=["-I", "-m", "narrowkey", "mcp", "--client", "codex"],
+            env={"HOME": home},
         )
+        b.set_clients(["codex"])
+        b.disconnect()
         async with Client(server, mode="legacy", elicitation_callback=form) as app:
             async with asyncio.timeout(10):
-                first = asyncio.create_task(app.call_tool("create_task", {"request": TASK}))
-                while not b.pending and not first.done():
-                    await asyncio.sleep(0.02)
-                if b.pending:
-                    args.update(pairing(b))
-                response = await first
+                response = await app.call_tool("create_task", {"request": TASK})
                 assert isinstance(response.content[0], types.TextContent)
                 result = json.loads(response.content[0].text)
                 assert result["status"] == "accepted", result
                 tid = result["result"]["task_id"]
-                b.disconnect()
                 response = await app.call_tool(
                     "request_access", {"request": {**COMBINED, "task_id": tid}}
                 )
@@ -975,8 +901,8 @@ def test_mcp_resume_cannot_change_request_or_replay(local, monkeypatch):
 
     from narrowkey.local import inline
 
-    bridge = inline.Inline()
-    local.clients.add((PEER[0], bridge.session, "MCP client"))
+    bridge = inline.Inline("codex")
+    local.set_clients(["codex"])
     monkeypatch.setattr(inline, "rpc", lambda op, **kw: local.dispatch(op, kw, PEER))
     session = SimpleNamespace(
         client_params=None,

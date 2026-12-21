@@ -23,10 +23,10 @@ def when(value):
 
 
 def policy_mode(policy):
+    if policy.get("reviewer"):
+        return "AI reviewer (" + literal(policy["reviewer"]["model"]) + ")"
     if policy.get("scope_source") == "task":
         return "Ask me each time"
-    if policy.get("reviewer"):
-        return "AI review with " + literal(policy["reviewer"]["model"])
     return "Custom rules"
 
 
@@ -42,7 +42,7 @@ def describe(message):
     op = message.get("operation")
     request = message.get("request", {})
     task = message.get("task", {})
-    identity = message.get("confirm_identity") or message.get("principal")
+    identity = message.get("principal")
     rows = []
     notes = []
 
@@ -61,22 +61,11 @@ def describe(message):
                 notes.append("Repeated creation can incur costs and persist after expiry.")
 
     if message.get("client_name"):
-        add("Client (reported)", message["client_name"])
+        add("Client", message["client_name"])
     if identity:
         add("AWS account", identity["Account"])
         add("Role" if ":assumed-role/" in identity["Arn"] else "Identity", role(identity))
-    if op == "login":
-        add("Profile", request["profile"])
-        add("Region", request["home"])
-        if "confirm_identity" in message:
-            title, accept = "Use this AWS identity?", "Connect"
-            notes.append("Check which other systems trust this identity.")
-        else:
-            title, accept = "Sign in to AWS?", "Sign in"
-            notes.append("Narrowkey will ask you to confirm the account next.")
-        if message.get("principal"):
-            notes.append("Changing the login closes existing tasks.")
-    elif op == "policy":
+    if op == "policy":
         title, accept = (
             ("Replace access rules?", "Apply changes")
             if message.get("current_policy")
@@ -169,9 +158,6 @@ def describe(message):
     elif op == "uninstall":
         title, accept = "Uninstall Narrowkey?", "Uninstall"
         notes.append("Stops the service and removes managed integrations. Audit history is kept.")
-    elif op == "rotate":
-        title, accept = "Replace your recovery code?", "Replace code"
-        notes.append("Only continue if you requested a new code. The old code will stop working.")
     else:
         raise ValueError("Unknown approval type")
     if message.get("reviewer_notice"):

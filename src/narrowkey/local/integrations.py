@@ -3,26 +3,70 @@
 import asyncio
 import hashlib
 import json
+import re
 import shutil
 import sys
 import tempfile
 import tomllib
 from pathlib import Path
 
-import typer
-
-from . import ui
 from .client import mcp_server
-from .schema import Error, dumps, require, unique
+from .schema import dumps, require, unique
 from .transport import STATE, rpc
 
+# Client ID: skill folder, settings file, MCP section, executable.
 TARGETS = {
-    "codex": (".agents/skills", ".codex/config.toml", "mcp_servers"),
-    "claude": (".claude/skills", ".claude.json", "mcpServers"),
-    "gemini": (".gemini/skills", ".gemini/settings.json", "mcpServers"),
-    "opencode": (".config/opencode/skills", ".config/opencode/opencode.json", "mcp"),
+    "codex": (".agents/skills", ".codex/config.toml", "mcp_servers", "codex"),
+    "claude-code": (".claude/skills", ".claude.json", "mcpServers", "claude"),
+    "gemini": (".gemini/skills", ".gemini/settings.json", "mcpServers", "gemini"),
+    "opencode": (".config/opencode/skills", ".config/opencode/opencode.json", "mcp", "opencode"),
 }
+MANUAL = {
+    "t3-code": ("/Applications/T3 Code.app", "/Applications/T3 Code (Nightly).app"),
+    "claude-desktop": ("/Applications/Claude.app",),
+}
+LABELS = {
+    "codex": "Codex",
+    "claude-code": "Claude Code",
+    "gemini": "Gemini CLI",
+    "opencode": "OpenCode",
+    "t3-code": "T3 Code",
+    "claude-desktop": "Claude Desktop",
+}
+ALIASES = {"claude": "claude-code", "t3": "t3-code", "gemini-cli": "gemini"}
 SKILL = Path(__file__).with_name("SKILL.md")
+
+
+def label(name):
+    return LABELS.get(name, name) + (" (manual)" if name in MANUAL else "")
+
+
+def short(path):
+    try:
+        return "~/" + str(Path(path).relative_to(Path.home()))
+    except ValueError:
+        return str(path)
+
+
+def server(name):
+    return [sys.executable, "-I", "-m", "narrowkey", "mcp", "--client", name]
+
+
+def manual_command(name):
+    script = Path(sys.executable).with_name("narrowkey")
+    on_path = shutil.which("narrowkey")
+    if on_path and script.exists() and Path(on_path).resolve() == script.resolve():
+        return f"narrowkey mcp --client {name}"
+    if script.exists():
+        return f"{script} mcp --client {name}"
+    return " ".join([*server(name)])
+
+
+def installed(name):
+    if name in MANUAL:
+        return any(Path(p).exists() for p in MANUAL[name])
+    _, settings, _, binary = TARGETS[name]
+    return bool(shutil.which(binary)) or (Path.home() / settings).is_file()
 
 
 def write(path, raw):
@@ -36,13 +80,21 @@ def write(path, raw):
         temp.unlink(missing_ok=True)
 
 
-def config(data, target):
-    section = TARGETS[target][2]
-    cmd = [sys.executable, "-I", "-m", "narrowkey", "mcp"]
-    if target == "codex":
-        current = tomllib.loads(data.decode())
-        if "narrowkey" in current.get(section, {}):
+CODEX_BLOCK = re.compile(rb"\n?\[mcp_servers\.narrowkey\]\n(?:(?!\[)[^\n]*\n?)*")
+
+
+def config(data, name, replace=False):
+    """Return the new settings bytes, or None if the entry is already current or not ours."""
+    section = TARGETS[name][2]
+    cmd = server(name)
+    if name == "codex":
+        current = tomllib.loads(data.decode()).get(section, {}).get("narrowkey")
+        if current == {"command": cmd[0], "args": cmd[1:]}:
             return None
+        if current is not None:
+            if not replace:
+                return None
+            data = CODEX_BLOCK.sub(b"\n", data).rstrip(b"\n") + b"\n"
         addition = (
             "\n[mcp_servers.narrowkey]\ncommand = "
             + json.dumps(cmd[0])
@@ -56,13 +108,14 @@ def config(data, target):
     require(isinstance(obj, dict))
     servers = obj.setdefault(section, {})
     require(isinstance(servers, dict))
-    if "narrowkey" in servers:
-        return None
-    servers["narrowkey"] = (
+    entry = (
         {"type": "local", "command": cmd}
-        if target == "opencode"
+        if name == "opencode"
         else {"command": cmd[0], "args": cmd[1:]}
     )
+    if servers.get("narrowkey") == entry or ("narrowkey" in servers and not replace):
+        return None
+    servers["narrowkey"] = entry
     return (json.dumps(obj, indent=2) + "\n").encode()
 
 
@@ -75,26 +128,34 @@ def check():
     return names
 
 
-def install(name, *, confirm=True):
-    folder, settings, _ = TARGETS[name]
+def manifest(name):
+    path = STATE / f"managed-{name}.json"
+    return json.loads(path.read_bytes()) if path.exists() else {}
+
+
+def plan(name):
+    """Return {path: (before, after)} for one standalone agent. Empty when already current."""
+    folder, settings, _, _ = TARGETS[name]
     root = Path.home()
     skill = root / folder / "narrowkey/SKILL.md"
     path = root / settings
-    require(not path.is_symlink() and not skill.is_symlink())
+    require(not path.is_symlink() and not skill.is_symlink(), "symlink")
     before = path.read_bytes() if path.exists() else None
-    after = config(before or b"", name)
-    if after is None and skill.exists():
-        print(name, "already configured. Keeping both files.")
-        return
+    tracked = manifest(name)
+    ours = settings in tracked and before is not None
+    ours = ours and hashlib.sha256(before).hexdigest() == tracked[settings]
+    after = config(before or b"", name, replace=ours)
     changes = {}
     if after is not None:
         changes[path] = (before, after)
     if not skill.exists():
         changes[skill] = (None, SKILL.read_bytes())
-    if confirm and not typer.confirm(f"  Configure {name}?", default=False):
-        return
-    manifest = STATE / f"managed-{name}.json"
-    tracked = json.loads(manifest.read_bytes()) if manifest.exists() else {}
+    return changes
+
+
+def install(name, changes):
+    root = Path.home()
+    tracked = manifest(name)
     written = []
     try:
         for dest, (original, updated) in changes.items():
@@ -102,8 +163,8 @@ def install(name, *, confirm=True):
             write(dest, updated)
             written.append(dest)
             tracked[str(dest.relative_to(root))] = hashlib.sha256(updated).hexdigest()
-        check()
-        write(manifest, dumps(tracked).encode())
+        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write(STATE / f"managed-{name}.json", dumps(tracked).encode())
     except BaseException:
         for dest in written:
             original, updated = changes[dest]
@@ -113,83 +174,34 @@ def install(name, *, confirm=True):
                 else:
                     write(dest, original)
         raise
-    ui.done(f"{LABELS[name]} connected. Restart {LABELS[name]} to load the changes.")
 
 
-LABELS = {
-    "codex": "Codex",
-    "claude": "Claude Code",
-    "opencode": "OpenCode",
-    "gemini": "Gemini CLI",
-    "claude-desktop": "Claude Desktop (manual)",
-    "t3": "T3 Code (manual)",
-    "other": "Other MCP client (manual)",
-}
-
-
-def integrations(agent):
-    if agent == "t3-code":
-        agent = "t3"
-    require(not agent or agent in LABELS, "unknown_agent")
-    if agent:
-        selected = [agent]
-    else:
-        found = [n for n in TARGETS if shutil.which(n) or (Path.home() / TARGETS[n][1]).is_file()]
-        choices = [*found, "claude-desktop", "t3", "other"]
-        indexes = ui.choose("Agent integrations", [LABELS[n] for n in choices], multiple=True)
-        selected = [choices[i] for i in indexes]
-    if any(n in selected for n in ("claude-desktop", "t3", "other")):
-        ui.row("MCP command", sys.executable)
-        ui.row("Arguments", "-I -m narrowkey mcp")
-        typer.echo("  Register this command once in the host's MCP settings.")
-    pending = []
-    for name in selected:
-        if name not in TARGETS:
-            continue
-        folder, settings, _ = TARGETS[name]
-        try:
-            path = Path.home() / settings
-            server = config(path.read_bytes() if path.exists() else b"", name) is not None
-            skill = not (Path.home() / folder / "narrowkey/SKILL.md").exists()
-            if not server and not skill:
-                ui.done(LABELS[name] + " already configured")
-                continue
-            if server:
-                ui.row(LABELS[name] + " MCP", "~/" + settings)
-            if skill:
-                ui.row(LABELS[name] + " skill", "~/" + folder + "/narrowkey/SKILL.md")
-            pending.append(name)
-        except Error, ValueError, OSError, TypeError:
-            typer.echo(f"  Skipped {LABELS[name]}. Check its configuration.")
-    if not pending or not typer.confirm("  Configure selected agents?", default=True):
-        return
-    for name in pending:
-        try:
-            install(name, confirm=False)
-        except Error, ValueError, OSError, TypeError:
-            typer.echo(f"  Could not configure {LABELS[name]}. Check its settings.")
+def canonical(agent):
+    agent = ALIASES.get(agent, agent)
+    require(agent in LABELS, "unknown_agent")
+    return agent
 
 
 def remove():
-    for name, (folder, settings, section) in TARGETS.items():
-        manifest = STATE / f"managed-{name}.json"
-        if not manifest.is_file():
+    for name, (folder, settings, section, _) in TARGETS.items():
+        path = STATE / f"managed-{name}.json"
+        if not path.is_file():
             continue
-        tracked = json.loads(manifest.read_bytes())
+        tracked = json.loads(path.read_bytes())
         for relative in (folder + "/narrowkey/SKILL.md", settings):
-            path = Path.home() / relative
-            if relative not in tracked or not path.is_file() or path.is_symlink():
+            target = Path.home() / relative
+            if relative not in tracked or not target.is_file() or target.is_symlink():
                 continue
-            raw = path.read_bytes()
+            raw = target.read_bytes()
             if hashlib.sha256(raw).hexdigest() != tracked[relative]:
-                print("Keeping modified file", path)
+                print("Keeping modified file", target)
                 continue
             if relative != settings:
-                path.unlink()
+                target.unlink()
             elif name == "codex":
-                write(path, raw.rsplit(b"\n[mcp_servers.narrowkey]\n", 1)[0])
+                write(target, CODEX_BLOCK.sub(b"\n", raw).rstrip(b"\n") + b"\n")
             else:
                 obj = json.loads(raw)
                 obj[section].pop("narrowkey")
-                write(path, (json.dumps(obj, indent=2) + "\n").encode())
-        manifest.unlink()
+                write(target, (json.dumps(obj, indent=2) + "\n").encode())
+        path.unlink()

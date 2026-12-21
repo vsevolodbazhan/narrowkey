@@ -1,5 +1,6 @@
 """Public commands for the local Development broker."""
 
+import contextlib
 import json
 import sys
 from functools import wraps
@@ -11,7 +12,7 @@ import typer
 from typer.core import TyperCommand
 
 from narrowkey import __version__
-from narrowkey.local import client, integrations, setup, transport
+from narrowkey.local import client, integrations, setup, transport, wizard
 from narrowkey.local.broker import TRUST_NOTE
 from narrowkey.local.schema import Error, parse, require
 from narrowkey.local.transport import rpc
@@ -86,18 +87,15 @@ def serve():
 
 
 @command
-def mcp():
+def mcp(client_name: Annotated[str | None, typer.Option("--client")] = None):
     """Start the credential-free MCP stdio adapter."""
-    client.mcp_server().run()
+    client.mcp_server(client_name).run()
 
 
 @app.command(cls=StrictCommand)
 def approve():
-    """Pair this dedicated interactive terminal with the broker."""
-    try:
-        setup.approve()
-    except (Error, OSError, EOFError) as exc:
-        setup_error(exc)
+    """Decide requests from the terminal and from clients without approval forms."""
+    friendly(setup.approve)
 
 
 @command
@@ -114,10 +112,10 @@ def doctor():
     show(diagnostic)
 
 
-@command
-def login(profile: str = "default"):
-    """Propose an AWS profile for approval."""
-    show(rpc("login", profile=profile))
+@app.command(cls=StrictCommand)
+def login():
+    """Sign in again with the profile chosen in setup."""
+    friendly(setup.login)
 
 
 @command
@@ -231,6 +229,19 @@ def unlock(
     )
 
 
+def apply_policy(text):
+    """Apply directly from an interactive terminal. Otherwise ask the owner terminal."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        show(rpc("policy_apply", candidate=text))
+        return
+    if not typer.confirm("Apply this policy? New rules close tasks they no longer cover."):
+        raise typer.Exit(1)
+    key = None
+    if "reviewer" in parse(text, True) and not rpc("status").get("reviewer_key"):
+        key = wizard.reviewer_key()
+    show(transport.owner("policy_apply", candidate=text, **({"key": key} if key else {})))
+
+
 @command
 def policy(action: str, file: Path | None = None):
     """Show, edit, validate or apply an owner policy."""
@@ -239,58 +250,66 @@ def policy(action: str, file: Path | None = None):
     elif action == "edit" and not file:
         text = click.edit(json.dumps(rpc("policy_show"), indent=2))
         if text:
-            show(rpc("policy_apply", candidate=text))
+            apply_policy(text)
     else:
         if not file or action not in ("validate", "apply"):
             raise Error("invalid_request")
         require(file.stat().st_size <= 65536)
-        show(rpc("policy_" + action, candidate=file.read_text()))
+        if action == "apply":
+            apply_policy(file.read_text())
+        else:
+            show(rpc("policy_validate", candidate=file.read_text()))
 
 
-def setup_error(exc):
-    reasons = {
-        "owner_offline": "Connect an owner terminal with narrowkey approve.",
-        "provider_failed": "Check your AWS sign-in and profile, then try again.",
-        "pairing_failed": "That recovery code did not match. Try again.",
-        "already_paired": "An owner terminal is already connected.",
-        "rate_limited": "Wait a minute before trying again.",
-        "code_mismatch": "The recovery code did not match.",
-        "denied": "The owner declined the request.",
-        "approval_timeout": "The approval expired. Please try again.",
-        "invalid_request": "Check your profile, region and policy settings.",
-        "identity_mismatch": "The policy must match your AWS account and sign-in region.",
-        "terminal_required": "Open an interactive terminal to continue.",
-        "unknown_agent": "Choose codex, claude, gemini, opencode, claude-desktop or t3.",
-    }
-    message = reasons.get(str(exc), str(exc).replace("_", " "))
+REASONS = {
+    "owner_offline": "Nobody is approving. Run narrowkey approve in a terminal.",
+    "already_paired": "Another terminal is already approving requests.",
+    "terminal_required": "Run this in an interactive terminal.",
+    "login_required": "Your AWS sign-in has expired. Run narrowkey login.",
+    "login_in_terminal": "Run narrowkey login in a terminal.",
+    "run_setup_first": "Run narrowkey setup first.",
+    "aws_cli_required": "Install the AWS CLI, then try again.",
+    "profile_not_created": "The AWS CLI did not create that profile.",
+    "invalid_profile": "Use letters, digits and . _ - for the profile name.",
+    "provider_failed": "AWS sign-in failed. Check the profile, then try again.",
+    "identity_mismatch": "The policy must match your AWS account and region.",
+    "reviewer_key_required": "The AI reviewer needs an OpenRouter key.",
+    "service_unavailable": "Narrowkey did not start. Run narrowkey doctor for details.",
+    "service_start_failed": "Could not start the Narrowkey service. Run narrowkey doctor.",
+    "no_service_manager": "Start narrowkey serve in another terminal, then run setup again.",
+    "foreground_broker": "Stop narrowkey serve, start it again, then rerun setup.",
+    "restart_declined": "Setup needs the new version. Run setup again when you can restart.",
+    "unknown_agent": "Choose codex, claude-code, gemini, opencode, t3-code or claude-desktop.",
+    "denied": "The request was declined.",
+    "approval_timeout": "The approval expired. Please try again.",
+}
+
+
+def friendly(fn, *args):
+    """Interactive commands print one short sentence on failure, never a stack trace."""
+    try:
+        return fn(*args)
+    except typer.Abort, KeyboardInterrupt, EOFError:
+        typer.secho("\n  Cancelled.", fg="yellow", err=True)
+        raise typer.Exit(130) from None
+    except typer.Exit:
+        raise
+    except Error as exc:
+        message = REASONS.get(str(exc), str(exc).replace("_", " ").capitalize() + ".")
+    except OSError:
+        message = "Could not reach Narrowkey. Run narrowkey doctor for details."
+    except Exception as exc:
+        message = f"Something went wrong ({type(exc).__name__}). Run narrowkey doctor."
     typer.secho(f"  {message}", fg="red", err=True)
     raise typer.Exit(1)
-
-
-@app.command(name="rotate-code", cls=StrictCommand)
-def rotate_code():
-    """Replace a recovery code through the paired owner interface."""
-    try:
-        typer.echo("Confirm the new code in the paired owner terminal.")
-        require(
-            rpc("status").get("approval_ui") == 2,
-            "Restart the updated broker before rotating the code.",
-        )
-        result = setup.await_result(rpc("rotate"))
-        require(result.get("rotated"), "Restart the updated broker and try again.")
-        typer.secho("  ✓ Recovery code replaced", fg="green")
-    except (Error, OSError) as exc:
-        setup_error(exc)
 
 
 @app.command(name="setup", cls=StrictCommand)
 def onboard(agents: str | None = None, no_agents: bool = False):
     """Connect AWS, choose how to approve requests and configure agents."""
-    try:
-        require(not (agents and no_agents))
-        setup.setup(agents, no_agents)
-    except (Error, OSError, ValueError, KeyError) as exc:
-        setup_error(exc)
+    if agents and no_agents:
+        raise typer.BadParameter("Use --agents or --no-agents, not both.")
+    friendly(setup.setup, agents, no_agents)
 
 
 @app.command(
@@ -306,10 +325,18 @@ def execute(ctx: typer.Context, grant: str = typer.Option(...)):
         show({"error": str(exc)})
 
 
-@command
+@app.command(cls=StrictCommand)
 def uninstall():
-    """Stop the broker after owner approval and unregister the managed service."""
-    result = setup.await_result(rpc("uninstall"))
-    integrations.remove()
-    setup.unregister()
-    show(result)
+    """Stop the service and remove the agent integrations that setup added."""
+
+    def run():
+        setup.interactive()
+        if not typer.confirm("Stop Narrowkey and remove its agent integrations?"):
+            raise typer.Exit(1)
+        with contextlib.suppress(OSError):
+            transport.owner("uninstall")
+        integrations.remove()
+        setup.unregister()
+        typer.secho("  ✓ Narrowkey stopped and removed. Audit history is kept.", fg="green")
+
+    friendly(run)

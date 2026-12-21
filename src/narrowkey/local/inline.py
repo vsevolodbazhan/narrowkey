@@ -18,14 +18,9 @@ def supports_forms(session):
     return elicitation is not None and (elicitation.form is not None or elicitation.url is None)
 
 
-def form(msg, comparison):
+def form(msg):
     view = describe(msg)
-    text = f"Narrowkey — {view.title}\n\n{view.body}"
-    if comparison:
-        text = (
-            f"Pair this client for this session? Enter {comparison} in the owner terminal. "
-            "Approving also pairs this client for future task and access decisions.\n\n" + text
-        )
+    text = f"Narrowkey: {view.title}\n\n{view.body}"
     schema = {
         "type": "object",
         "properties": {
@@ -47,14 +42,16 @@ def approved(reply, label):
 class Inline:
     """One instance per stdio adapter. No session secret in files, arguments or tool schemas."""
 
-    def __init__(self):
+    def __init__(self, client=None):
         self.session = secrets.token_hex(32)
+        self.client = client
         self.rounds = {}
 
     async def call(self, ctx, op, data):
         session = ctx.session
         info = session.client_params
-        name = (info.client_info.name if info else "")[:128] or "MCP client"
+        # Setup records the --client name of each connected agent. Reported names stay untrusted.
+        name = self.client or (info.client_info.name if info else "")[:128] or "MCP client"
 
         async def send(method, params):
             return await asyncio.to_thread(
@@ -91,7 +88,7 @@ class Inline:
         msg = response["challenge"]
         if not msg:
             return await asyncio.to_thread(rpc, "get_request", request_id=rid)
-        text, schema, label = form(msg, response.get("comparison"))
+        text, schema, label = form(msg)
         end = datetime.fromisoformat(msg["expires"])
         answer = {"request_id": rid, "nonce": msg["nonce"]}
         if modern:

@@ -107,7 +107,7 @@ def helper(data):
     try:
         provider, frozen = load_credentials()
     except SSOError, LoginError, TokenRetrievalError:
-        require(data["op"] == "login", "login_required")
+        require(data["op"] == "login" and data.get("browser"), "login_required")
         aws = next(
             (
                 path

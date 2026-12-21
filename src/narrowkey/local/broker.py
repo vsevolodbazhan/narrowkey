@@ -11,8 +11,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from . import BUILD, provider
 from . import catalog as source
-from . import provider
 from .iam import Statement, catalog, compatible, document, regions, version_targets
 from .policy import Policy, contained, grant_input, strictest
 from .schema import (
@@ -28,7 +28,8 @@ from .schema import (
     timestamp,
 )
 
-WARNING = "Apps running as you can use your AWS profile directly or interfere with approvals."
+WARNING = "Apps running as you can still use this profile directly."
+CLIENT = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 TRUST_NOTE = "Check which other systems trust this AWS identity."
 FULL = (
     "Delegate ALL parent permissions, overriding personal restrictions. All local processes "
@@ -135,7 +136,6 @@ class Broker:
         CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,task TEXT,entry TEXT);
         """)
         self.mutex = threading.RLock()
-        self.clients = set()
         self.owner = None
         self.owner_tty = None
         self.pending = {}
@@ -152,6 +152,8 @@ class Broker:
         self.prompts = {}
         self.refresh_error = ""
         self.shutdown_after = 0.0
+        self.restoring = False
+        self.restore_failed = (0.0, "")
         raw = self.get("policy")
         self._policy = Policy(raw) if raw else None
         self.log("restart")
@@ -216,8 +218,10 @@ class Broker:
         self.requests[rid] = r
         self.log(status, c["input"].get("task_id", ""), request_id=rid, reason=code)
 
+    def trusted(self):
+        return set(self.get("clients") or [])
+
     def invalidate(self, logout=False):
-        self.clients.clear()
         self.revision += 1
         self.windows.clear()
         self.grants.clear()
@@ -236,12 +240,7 @@ class Broker:
             self.owner = self.owner_tty = None
             self.windows.clear()
             for rid in list(self.pending):
-                if self.pending[rid]["stage"] in (
-                    "owner",
-                    "pairing",
-                    "signing_in",
-                    "download",
-                ) or self.pending[rid].get("pair"):
+                if self.pending[rid]["stage"] in ("owner", "download"):
                     self.reject(rid, "owner_offline")
             self.expire()
 
@@ -297,7 +296,7 @@ class Broker:
 
     def queue(self, rid, c):
         client = c.get("client")
-        inline = client is not None and client in self.clients
+        inline = client is not None and client[2] in self.trusted()
         if not inline and (not self.owner or c["peer"][1] == self.owner_tty):
             self.reject(rid, "owner_offline")
             return
@@ -325,7 +324,7 @@ class Broker:
             if inline_id is None:
                 if c["stage"] != "owner" or "parent" in c:
                     continue
-            elif rid != inline_id or c["stage"] not in ("inline", "pairing"):
+            elif rid != inline_id or c["stage"] != "inline":
                 continue
             op = c["op"]
             msg = {
@@ -334,7 +333,7 @@ class Broker:
                 "nonce": c.setdefault("nonce", uid()),
                 "expires": iso(c["end"]),
                 "pid": c["peer"][0],
-                "warning": f"{WARNING} {TRUST_NOTE}" if op == "login" else WARNING,
+                "warning": WARNING,
                 "risks": RISKS,
                 "request": c["input"],
                 "revision": self.revision,
@@ -345,8 +344,6 @@ class Broker:
                 msg["client_name"] = c["client"][2]
             if op == "task":
                 msg["versions_required"] = version_targets(c["task"].bounds)
-            if "principal" in c:
-                msg["confirm_identity"] = c["principal"]
             if op == "policy":
                 msg["digest"] = hashlib.sha256(dumps(c["input"]).encode()).hexdigest()
                 msg["closes_uncovered_tasks"] = True
@@ -366,28 +363,6 @@ class Broker:
             return msg
         return {}
 
-    def pair_client(self, data):
-        """Only the connected owner terminal may start and complete a comparison."""
-        fields(data, "request_id nonce", "code")
-        self.expire()
-        rid = data["request_id"]
-        c = self.pending.get(rid)
-        if not c or not c.get("client") or not c.get("nonce") or c["nonce"] != data["nonce"]:
-            return {"error": "expired"}
-        if "code" not in data:
-            require(c["stage"] == "owner", "expired")
-            c.update(stage="pairing", comparison=f"{secrets.randbelow(1000000):06d}")
-            return {"started": True}
-        require(c["stage"] == "pairing" and "comparison" in c, "expired")
-        if data["code"] != c.pop("comparison"):
-            self.answer(rid, c["nonce"], False, channel="pairing")
-            return {"matched": False}
-        c["stage"] = "inline"
-        c["pair"] = True
-        if c.pop("accepted", False):
-            self.answer(rid, c["nonce"], True, channel="inline")
-        return {"matched": True}
-
     def client_call(self, method, params, peer, client):
         require(method in ("poll", "answer", "fallback"))
         fields(params, "request_id" + (" nonce allow" if method == "answer" else ""))
@@ -398,59 +373,45 @@ class Broker:
         if method == "answer":
             require(type(params["allow"]) is bool)
             require(
-                c["stage"] in ("pairing", "inline")
+                c["stage"] == "inline"
                 and c.get("presented")
                 and c.get("nonce") == params["nonce"]
-                and c.get("nonce")
-                and not c.get("accepted"),
+                and c.get("nonce"),
                 "expired",
             )
-            if c["stage"] == "pairing" and params["allow"]:
-                c["accepted"] = True
-            else:
-                self.answer(rid, params["nonce"], params["allow"], channel=c["stage"])
+            self.answer(rid, params["nonce"], params["allow"], channel="inline")
             return self.status(rid)
         if method == "fallback":
-            require(c["stage"] in ("inline", "pairing"), "expired")
+            require(c["stage"] == "inline", "expired")
             c.pop("nonce", None)
-            c.pop("pair", None)
             c["client"] = None
             c["stage"] = "owner"
             if not self.owner or peer[1] == self.owner_tty:
                 self.reject(rid, "owner_offline")
             return self.status(rid)
-        if c["stage"] in ("inline", "pairing"):
+        if c["stage"] == "inline":
             if c.get("presented"):
                 return self.status(rid)
             c["presented"] = True
-            return {"challenge": self.challenge(rid), "comparison": c.get("comparison")}
+            return {"challenge": self.challenge(rid)}
         if c["stage"] == "owner":
             return {"waiting": True}
         return self.status(rid)
 
-    def answer(
-        self, rid, nonce, allow, key=None, versions=None, replacement=None, *, channel="owner"
-    ):
+    def answer(self, rid, nonce, allow, key=None, versions=None, *, channel="owner"):
         self.expire()
         require(rid in self.pending, "expired")
         c = self.pending[rid]
         require(c["stage"] == channel and c.get("nonce") and c["nonce"] == nonce, "expired")
         del c["nonce"]
-        if channel == "inline" and allow:
-            if c.get("pair"):
-                self.log("pair_client", c["task"].id, pid=c["peer"][0], client=c["client"][2])
-                self.clients.add(c["client"])
-            require(c["client"] in self.clients, "not_paired")
+        if channel == "inline" and allow and c["client"][2] not in self.trusted():
+            self.reject(rid, "not_connected")
+            return
         copies = [k for k, v in self.pending.items() if v.get("parent") == rid]
         if not allow:
             for k in [rid, *copies]:
                 self.reject(k, "denied")
             return
-        if c["op"] == "rotate":
-            if not isinstance(replacement, str) or not re.fullmatch("[0-9a-f]{64}", replacement):
-                self.reject(rid, "invalid_request")
-                return
-            c["replacement"] = replacement
         if c["op"] == "task":
             required = version_targets(c["task"].bounds)
             if required and (
@@ -467,22 +428,6 @@ class Broker:
             c["elapsed_end"] = time.monotonic() + 600
             self.requests[rid]["expires"] = iso(c["end"])
             threading.Thread(target=self.refresh, args=(rid,), daemon=True).start()
-            return
-        if c["op"] == "login" and "principal" not in c:
-            c["stage"] = "signing_in"
-            self.mutex.release()
-            try:
-                who = provider.call(op="login", **c["input"])
-            except Exception:
-                who = None
-            finally:
-                self.mutex.acquire()
-            if rid in self.pending:
-                if not who or time.time() >= c["end"]:
-                    self.reject(rid, "provider_failed")
-                else:
-                    c["principal"] = who
-                    c["stage"] = "owner"
             return
         self.log("approve", c["input"].get("task_id", ""), request_id=rid, kind=c["op"])
         self.finish(rid, key)
@@ -550,9 +495,6 @@ class Broker:
     def apply(self, c, rid, key):
         op = c["op"]
         data = c["input"]
-        if op == "rotate":
-            self.put("verifier", c["replacement"])
-            return {"rotated": True}
         if op == "refresh":
             self.log("refresh", digest=data["digest"])
             source.install(c["candidate"])
@@ -562,13 +504,6 @@ class Broker:
                 task.state = "closed"
             self.refresh_error = ""
             return {"catalog": catalog()[0]}
-        if op == "login":
-            who = c["principal"]
-            self.invalidate(True)
-            self.login = dict(**data, principal=who)
-            self.key = key
-            self.log("login")
-            return who
         if op == "policy":
             candidate = c["candidate"]
             require(not candidate.reviewer or key or self.key, "reviewer_offline")
@@ -973,6 +908,77 @@ class Broker:
         self.log("model_read", g.task.id, grant_id=g.id)
         return provider.read(g.session, g.statements[0])
 
+    def restore(self):
+        """Sign in again with the saved profile after a restart. Never open a browser."""
+        saved = self.get("login")
+        require(saved, "signed_out")
+        failed, error = self.restore_failed
+        require(time.monotonic() - failed > 30 or not failed, error or "login_required")
+        require(not self.restoring, "signing_in")
+        self.restoring = True
+        self.mutex.release()
+        try:
+            who = provider.call(op="login", profile=saved["profile"], home=saved["home"])
+            error = "" if who == saved["principal"] else "identity_changed"
+        except Error as exc:
+            error = (
+                str(exc) if str(exc) in ("login_required", "aws_cli_required") else "login_required"
+            )
+        except Exception:
+            error = "login_required"
+        finally:
+            self.mutex.acquire()
+            self.restoring = False
+        if self.login:
+            return
+        if error:
+            self.restore_failed = (time.monotonic(), error)
+            raise Error(error)
+        self.restore_failed = (0.0, "")
+        self.login = saved
+        self.log("login", automatic=True)
+
+    def sign_in(self, profile, home, browser):
+        """Owner terminal only. The caller holds no lock while AWS sign-in runs."""
+        require(isinstance(profile, str) and home in regions(), "invalid_request")
+        require(type(browser) is bool, "invalid_request")
+        who = provider.call(op="login", profile=profile, home=home, browser=browser)
+        with self.mutex:
+            login = {"profile": profile, "home": home, "principal": who}
+            if self.login != login:
+                self.invalidate(True)
+                self.login = login
+                self.put("login", login)
+                self.log("login")
+            self.restore_failed = (0.0, "")
+        return who
+
+    def owner_policy(self, text, key):
+        raw = parse(text, True)
+        candidate = Policy(raw)
+        require(
+            self.login
+            and candidate.account == self.login["principal"]["Account"]
+            and candidate.home == self.login["home"],
+            "identity_mismatch",
+        )
+        require(not candidate.reviewer or key or self.key, "reviewer_key_required")
+        if self._policy and self.policy.raw == raw:
+            if key:
+                self.key = key
+            return {"applied": False}
+        return self.apply({"op": "policy", "input": raw, "candidate": candidate}, "", key)
+
+    def set_clients(self, names):
+        require(
+            isinstance(names, list)
+            and all(isinstance(n, str) and CLIENT.fullmatch(n) for n in names),
+            "invalid_request",
+        )
+        self.put("clients", sorted(set(names)))
+        self.log("clients", clients=sorted(set(names)))
+        return {"clients": sorted(set(names))}
+
     def dispatch(self, op, data, peer):
         with self.mutex:
             self.expire()
@@ -1002,16 +1008,19 @@ class Broker:
                 )
             if op == "status":
                 fields(data)
+                saved = self.get("login") or {}
                 return {
                     "level": "Development",
-                    "approval_ui": 2,
+                    "build": BUILD,
                     "warning": WARNING,
-                    "enrolled": bool(self.get("verifier")),
-                    "channel": self.get("channel"),
                     "owner": bool(self.owner),
                     "locked": self.locked,
                     "principal": self.login and self.login["principal"],
-                    "home": self.login["home"] if self.login else self._policy and self.policy.home,
+                    "profile": saved.get("profile"),
+                    "saved_principal": saved.get("principal"),
+                    "home": saved.get("home") or (self._policy and self.policy.home),
+                    "clients": sorted(self.trusted()),
+                    "reviewer_key": bool(self.key),
                     "catalog": catalog()[0],
                     "refresh_error": self.refresh_error,
                     "actions": len(catalog()[1]),
@@ -1053,13 +1062,8 @@ class Broker:
                     ]
                 }
             if op == "login":
-                fields(data, "profile", "home")
-                home = self.policy.home if self._policy else data.get("home")
-                require(home, "run_setup_first")
-                require(home in regions() and data.get("home", home) == home)
-                require(isinstance(data["profile"], str))
-                return self.propose(op, {"profile": data["profile"], "home": home}, peer)
-            if op in ("uninstall", "rotate"):
+                raise Error("login_in_terminal")
+            if op == "uninstall":
                 fields(data)
                 return self.propose(op, data, peer)
             if op in ("policy_validate", "policy_apply"):
@@ -1076,9 +1080,12 @@ class Broker:
                 )
                 return self.propose("policy", raw, peer, candidate=candidate)
             if self.login is None:
+                self.restore()
+            login = self.login
+            if login is None:
                 raise Error("signed_out")
             require(
-                self.policy and self.policy.account == self.login["principal"]["Account"],
+                self.policy and self.policy.account == login["principal"]["Account"],
                 "no_policy",
             )
             checked(data)

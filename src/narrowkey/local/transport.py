@@ -1,8 +1,6 @@
 """Bounded local protocol with distinct agent and interactive owner sockets."""
 
 import fcntl
-import hashlib
-import hmac
 import json
 import os
 import socket
@@ -79,54 +77,50 @@ def rpc(op, **data):
         return request(sock, op, data)
 
 
-def verifier(code):
-    return hashlib.sha256(code.encode()).hexdigest()
-
-
 def admin(b, conn, source, op, data):
+    """Owner socket. Only a process with a controlling terminal can use it."""
+    require(source[1] not in ("?", "??", "-"), "terminal_required")
+    if op == "sign_in":
+        fields(data, "profile home", "browser")
+        return {"principal": b.sign_in(data["profile"], data["home"], data.get("browser", False))}
     with b.mutex:
-        if op in ("pair", "enrol"):
-            fields(data, "code")
-            require(source[1] not in ("?", "??", "-"), "terminal_required")
+        if op == "status":
+            return b.dispatch("status", data, source)
+        if op == "policy_apply":
+            fields(data, "candidate", "key")
+            return b.owner_policy(data["candidate"], data.get("key"))
+        if op == "clients":
+            fields(data, "names")
+            return b.set_clients(data["names"])
+        if op == "uninstall":
+            fields(data)
+            return b.apply({"op": "uninstall", "input": {}}, "", None)
+        if op == "pair":
+            fields(data)
             require(not b.owner, "already_paired")
-            now = time.time()
-            attempts = [n for n in b.get("failures") or [] if now - n < 60]
-            require((b.get("paused_until") or 0) <= now, "rate_limited")
-            code = data["code"]
-            require(isinstance(code, str) and len(code) >= 32)
-            if op == "enrol":
-                require(not b.get("verifier"), "already_enrolled")
-                b.put("channel", "terminal")
-                b.put("verifier", verifier(code))
-                return {"enrolled": True}
-            if not hmac.compare_digest(b.get("verifier") or "", verifier(code)):
-                b.put("failures", [*attempts, now])
-                if len(attempts) >= 4:
-                    b.put("paused_until", now + 60)
-                raise Error("pairing_failed")
-            b.put("channel", "terminal")
             b.owner = conn
             b.owner_tty = source[1]
             return {"paired": True}
         require(b.owner is conn, "not_paired")
-        if op == "pair_client":
-            return b.pair_client(data)
         if op == "next":
             fields(data)
             return b.challenge()
-        fields(data, "request_id nonce allow", "key versions replacement")
+        fields(data, "request_id nonce allow", "key versions")
         require(op == "answer" and type(data["allow"]) is bool)
         if data["request_id"] not in b.pending:
             return {"recorded": False, "error": "expired"}
         b.answer(
-            data["request_id"],
-            data["nonce"],
-            data["allow"],
-            data.get("key"),
-            data.get("versions"),
-            data.get("replacement"),
+            data["request_id"], data["nonce"], data["allow"], data.get("key"), data.get("versions")
         )
         return {"recorded": True}
+
+
+def owner(op, **data):
+    with connect(True) as sock:
+        result = request(sock, op, data)
+    if "error" in result:
+        raise Error(result["error"])
+    return result
 
 
 def handle(b, conn, owner):
@@ -183,8 +177,6 @@ def serve():
         b = Broker(STATE / "journal.sqlite")
         require(b.get("schema") in (None, 1), "unsupported_state")
         b.put("schema", 1)
-        if b.get("channel") == "desktop":
-            b.put("channel", "terminal")
         with socket.socket(socket.AF_UNIX) as sock, socket.socket(socket.AF_UNIX) as owner:
             for listener, name in ((sock, "broker"), (owner, "owner")):
                 path = STATE / name

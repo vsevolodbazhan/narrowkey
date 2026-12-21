@@ -51,7 +51,10 @@ class Policy:
         self.sets = {}
         self.ceiling = ()
         if self.manual:
-            require(self.default == "ask" and not {"permissions", "ceiling"}.intersection(data))
+            require(
+                self.default in ("ask", "review")
+                and not {"permissions", "ceiling"}.intersection(data)
+            )
         else:
             require(data["scope_source"] == "policy" and isinstance(data.get("permissions"), dict))
             self.sets = {k: self.expand({"statements": v}) for k, v in data["permissions"].items()}
@@ -102,7 +105,9 @@ class Policy:
         choices = [st.risk()]
         for part in parts or [st]:
             hits = [d for rule, d in self.rules if rule.covers(part)]
-            choices.append(strictest(hits) if hits else strictest(["ask", self.default]))
+            # A review default sends eligible reads to the reviewer. Risk keeps others at ask.
+            fallback = "review" if self.default == "review" else strictest(["ask", self.default])
+            choices.append(strictest(hits) if hits else fallback)
             for rule, d in self.rules:
                 if d in ("ask", "deny") and any(
                     rule.overlaps(x) for x in (part, *part.equivalents())

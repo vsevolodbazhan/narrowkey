@@ -1,48 +1,297 @@
-"""Interactive onboarding, decision summaries and recovery with synthetic identities."""
+"""One-terminal setup with a real in-process broker, synthetic identities and fake keys."""
 
 import json
-import secrets
+import re
+import sys
 
 import pytest
 import typer
 from typer.testing import CliRunner
 
 from narrowkey.cli import app
-from narrowkey.local import setup, ui, wizard
+from narrowkey.local import BUILD, integrations, provider, setup, ui, wizard
 from narrowkey.local.broker import Broker
+from narrowkey.local.iam import Statement
+from narrowkey.local.policy import Policy
 from narrowkey.local.presentation import describe
 from narrowkey.local.schema import Error
-from narrowkey.local.transport import admin, verifier
+from narrowkey.local.transport import admin
 
 WHO = {
     "Account": "123456789012",
     "Arn": "arn:aws:sts::123456789012:assumed-role/Investigator/session",
+    "UserId": "AROAEXAMPLE:session",
 }
-LOGIN = {
-    "operation": "login",
-    "request": {"profile": "example", "home": "eu-west-1"},
-    "pid": 123,
-    "nonce": "private-nonce",
-    "request_id": "internal-id",
-    "catalog": "technical-data",
-}
+TERMINAL = (42, "ttys001")
+AGENT = (43, "??")
+ENTER, DOWN, SPACE = "\r", "\x1b[B", " "
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
-def test_login_and_confirmation_have_distinct_actions():
-    start = describe(LOGIN)
-    confirm = describe({**LOGIN, "confirm_identity": WHO})
-    assert (start.title, start.accept) == ("Sign in to AWS?", "Sign in")
-    assert confirm.accept == "Connect"
-    assert "example" in start.body
-    assert "eu-west-1" in start.body
-    assert "Investigator" in confirm.body
-    assert WHO["Account"] in confirm.body
-    for view in (start, confirm):
-        assert "technical-data" not in view.body
-        assert "private-nonce" not in view.details
-        assert "internal-id" not in view.details
-        assert "arn:aws" not in view.body
-        assert "{" not in view.body
+LOGINS: list[dict] = []
+
+
+@pytest.fixture
+def broker(tmp_path, monkeypatch):
+    b = Broker(tmp_path / "journal.sqlite")
+    logins = LOGINS
+    logins.clear()
+
+    def call(**payload):
+        logins.append(payload)
+        if payload.get("op") == "login" and not payload.get("browser") and b.get("expired"):
+            raise Error("login_required")
+        return WHO
+
+    def owner(op, **data):
+        result = admin(b, object(), TERMINAL, op, data)
+        if "error" in result:
+            raise Error(result["error"])
+        return result
+
+    monkeypatch.setattr(provider, "call", call)
+    monkeypatch.setattr(setup, "interactive", lambda: None)
+    monkeypatch.setattr(setup, "rpc", lambda op, **kw: b.dispatch(op, kw, AGENT))
+    monkeypatch.setattr(integrations, "rpc", lambda op, **kw: b.dispatch(op, kw, AGENT))
+    monkeypatch.setattr(setup, "owner", owner)
+    monkeypatch.setattr(setup, "ensure_service", lambda: (b.dispatch("status", {}, AGENT), True))
+    monkeypatch.setattr(integrations, "check", lambda: [])
+    monkeypatch.setattr(integrations, "STATE", tmp_path / "state")
+    monkeypatch.setattr(
+        wizard,
+        "profiles",
+        lambda: {"narrowkey": {"login_session": "x"}, "work": {"sso_session": "y"}},
+    )
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    monkeypatch.delenv("AWS_REGION", raising=False)
+    monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
+    yield b
+    b.db.close()
+
+
+def keys(monkeypatch, *presses):
+    feed = iter(presses)
+    monkeypatch.setattr(typer, "getchar", lambda: next(feed))
+
+
+def run(*args, input=""):
+    result = CliRunner().invoke(app, ["setup", *args], input=input)
+    return result, ANSI.sub("", result.output)
+
+
+def test_first_run_transcript(broker, monkeypatch, tmp_path):
+    (tmp_path / "home/.codex").mkdir(parents=True)
+    (tmp_path / "home/.codex/config.toml").write_text('model = "x"\n')
+    monkeypatch.setattr(integrations.shutil, "which", lambda name: None)
+    keys(
+        monkeypatch,
+        ENTER,  # profile narrowkey
+        ENTER,  # region us-east-1
+        ENTER,  # ask me each time
+        DOWN,  # agents: Codex is preselected, also select T3 Code
+        DOWN,
+        DOWN,
+        DOWN,
+        SPACE,
+        ENTER,
+    )
+    result, out = run(input="\n")
+    assert result.exit_code == 0, out
+    expected = [
+        "Narrowkey setup",
+        "AWS profile",
+        "✓ narrowkey",
+        "Region",
+        "✓ us-east-1",
+        "AWS account       123456789012",
+        "Role              Investigator",
+        "Region            us-east-1",
+        "Local protection  Development",
+        "Apps running as you can still use this profile directly.",
+        "How should Narrowkey decide requests?",
+        "✓ Ask me each time",
+        "Agent integrations",
+        "✓ Codex, T3 Code (manual)",
+        "~/.codex/config.toml, ~/.agents/skills/narrowkey/SKILL.md",
+        "Apply? [Y/n]",
+        "✓ Narrowkey starts when you sign in",
+        "✓ Codex connected",
+        "mcp --client t3-code",
+        "Setup complete",
+        "You approve in the conversation.",
+    ]
+    position = 0
+    for text in expected:
+        position = out.index(text, position)
+    assert "Opening the browser" not in out
+    for leak in ("arn:aws", "{", "Traceback", "recovery", "approve in a separate"):
+        assert leak not in out
+    assert broker.trusted() == {"codex", "t3-code"}
+    assert broker.policy.manual
+    assert broker.policy.home == "us-east-1"
+    config = (tmp_path / "home/.codex/config.toml").read_text()
+    assert '"--client", "codex"' in config
+    assert 'model = "x"' in config
+
+
+def test_expired_session_opens_browser_once(broker, monkeypatch):
+    broker.put("expired", True)
+    keys(monkeypatch, ENTER, ENTER, ENTER)
+    result, out = run("--no-agents")
+    assert result.exit_code == 0, out
+    assert out.count("Opening the browser to sign in to narrowkey…") == 1
+    assert "✓ Signed in" in out
+    assert [p.get("browser", False) for p in LOGINS] == [False, True]
+
+
+def test_rerun_keeps_everything(broker, monkeypatch):
+    keys(monkeypatch, ENTER, ENTER, ENTER)
+    assert run("--no-agents")[0].exit_code == 0
+    policy = broker.policy
+    broker.put("clients", ["codex"])
+    broker.invalidate(True)  # a restart signs the broker out
+    keys(monkeypatch, ENTER)
+    result, out = run()
+    assert result.exit_code == 0, out
+    for text in (
+        "AWS account       123456789012",
+        "Decisions         Ask me each time",
+        "Agents            Codex",
+        "What do you want to change?",
+        "✓ Nothing",
+        "Setup complete",
+    ):
+        assert text in out
+    for absent in ("✓ narrowkey", "How should", "Opening the browser", "Restart Narrowkey"):
+        assert absent not in out
+    assert broker.policy is policy
+    assert broker.login
+    assert broker.login["principal"] == WHO
+
+
+def test_upgrade_asks_before_restart(broker, monkeypatch):
+    keys(monkeypatch, ENTER, ENTER, ENTER)
+    assert run("--no-agents")[0].exit_code == 0
+    stale = {**broker.dispatch("status", {}, AGENT), "build": "old"}
+    restarted = []
+    monkeypatch.setattr(setup, "ensure_service", lambda: (stale, False))
+
+    def restart():
+        restarted.append(True)
+        return broker.dispatch("status", {}, AGENT)
+
+    monkeypatch.setattr(setup, "restart", restart)
+    keys(monkeypatch, ENTER)
+    result, out = run(input="\n")
+    assert result.exit_code == 0, out
+    assert restarted
+    summary = out.index("AWS account")
+    question = out.index("Restart Narrowkey to use the new version? Active tasks end. [Y/n]")
+    assert summary < question < out.index("✓ Narrowkey restarted") < out.index("What do you want")
+
+    restarted.clear()
+    result, out = run(input="n\n")
+    assert result.exit_code == 1
+    assert not restarted
+    assert "Setup needs the new version." in out
+    assert "Traceback" not in out
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        (OSError(61, "Connection refused"), "Could not reach Narrowkey."),
+        (Error("service_start_failed"), "Could not start the Narrowkey service."),
+        (RuntimeError("boom"), "Something went wrong (RuntimeError)."),
+    ],
+)
+def test_failures_are_one_sentence(broker, monkeypatch, failure, message):
+    def fail():
+        raise failure
+
+    monkeypatch.setattr(setup, "ensure_service", fail)
+    result, out = run()
+    assert result.exit_code == 1
+    assert message in out
+    assert "Traceback" not in out
+
+
+def test_ctrl_c_cancels_cleanly(broker, monkeypatch):
+    keys(monkeypatch, "\x03")
+    result, out = run()
+    assert result.exit_code == 130
+    assert "Cancelled." in out
+
+
+def test_ai_reviewer_policy(monkeypatch):
+    menus = iter([1])
+    answers = iter(["example/model", "fake-key"])
+    monkeypatch.setattr(ui, "choose", lambda *args, **kwargs: next(menus))
+    monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: next(answers))
+    text, key = wizard.proposal(WHO["Account"], "eu-west-1")
+    policy = Policy(json.loads(text))
+    assert key == "fake-key"
+    assert policy.reviewer == {"provider": "openrouter", "model": "example/model"}
+    read = Statement.parse(
+        {
+            "actions": ["s3:GetObject"],
+            "region": "eu-west-1",
+            "resources": ["arn:aws:s3:::example-bucket/k"],
+        },
+        WHO["Account"],
+    )
+    write = Statement.parse(
+        {
+            "actions": ["s3:PutObject"],
+            "region": "eu-west-1",
+            "resources": ["arn:aws:s3:::example-bucket/k"],
+        },
+        WHO["Account"],
+    )
+    assert policy.decide(read) == "review"
+    assert policy.decide(write) == "ask"
+
+
+def test_profile_choice_offers_new_sign_in(monkeypatch, tmp_path):
+    config = tmp_path / "config"
+    config.write_text(
+        "[profile work]\nsso_session = test\nregion = eu-west-1\n"
+        "[profile demo]\nlogin_session = example\n[profile legacy]\nregion = us-east-1\n"
+    )
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(config))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "missing"))
+    monkeypatch.setenv("AWS_PROFILE", "work")
+
+    def select(title, choices):
+        assert choices == ["work", "demo", "Sign in to another account"]
+        return 0
+
+    monkeypatch.setattr(ui, "choose", select)
+    assert wizard.profile_choice() == ("work", "eu-west-1")
+
+
+def test_owner_socket_needs_a_terminal(broker):
+    with pytest.raises(Error, match="terminal_required"):
+        admin(broker, object(), AGENT, "sign_in", {"profile": "narrowkey", "home": "us-east-1"})
+    with pytest.raises(Error, match="login_in_terminal"):
+        broker.dispatch("login", {}, AGENT)
+    assert broker.login is None
+
+
+def test_restart_signs_in_with_saved_profile(broker):
+    admin(broker, object(), TERMINAL, "sign_in", {"profile": "narrowkey", "home": "us-east-1"})
+    broker.login = None
+    with pytest.raises(Error, match="no_policy"):
+        broker.dispatch("list_grants", {"task_id": "x"}, AGENT)
+    assert broker.dispatch("status", {}, AGENT)["principal"] == WHO
+    assert not LOGINS[-1].get("browser")
+    broker.login = None
+    broker.put("expired", True)
+    for _ in range(2):
+        with pytest.raises(Error, match="login_required"):
+            broker.dispatch("list_grants", {"task_id": "x"}, AGENT)
+    assert len(LOGINS) == 3  # no repeated AWS calls within 30 seconds
 
 
 def test_grant_shows_all_targets_and_escapes_untrusted_claims():
@@ -80,163 +329,46 @@ def test_grant_shows_all_targets_and_escapes_untrusted_claims():
     assert "\nApproved" not in view.body
 
 
-def test_manual_setup_transcript(monkeypatch):
-    seen = []
-
-    def call(op, **args):
-        seen.append(op)
-        if op == "status":
-            return {
-                "level": "Development",
-                "enrolled": True,
-                "owner": True,
-                "home": None,
-                "principal": None,
-                "channel": "terminal",
-                "approval_ui": 2,
-                "locked": False,
-            }
-        if op == "login":
-            return WHO
-        if op == "policy_apply":
-            assert json.loads(args["candidate"])["scope_source"] == "task"
-        return {}
-
-    monkeypatch.setattr(setup, "interactive", lambda: None)
-    monkeypatch.setattr(setup, "rpc", call)
-    monkeypatch.setattr(wizard, "profile_choice", lambda: ("demo", "eu-west-1"))
-    monkeypatch.setattr(typer, "getchar", lambda: "\r")
-    result = CliRunner().invoke(app, ["setup", "--no-agents"], input="\n\n")
-    assert result.exit_code == 0, result.exception
-    assert seen == ["status", "login", "policy_show", "policy_apply"]
-    for label in (
-        "Narrowkey setup",
-        "AWS account",
-        "Investigator",
-        "Local protection",
-        "Ask me each time",
-        "Use an AI reviewer",
-        "Configure custom rules",
-        "Policy configured",
-    ):
-        assert label in result.stdout
-    assert "arn:aws" not in result.stdout
-    assert "{" not in result.stdout
-
-
 def test_multiselect_keyboard(monkeypatch):
-    keys = iter([" ", "\x1b[B", "\x1b[B", " ", "\r"])
-    monkeypatch.setattr(typer, "getchar", lambda: next(keys))
+    keys(monkeypatch, SPACE, DOWN, DOWN, SPACE, ENTER)
     assert ui.choose("Agents", ["Codex", "Claude Code", "Gemini CLI"], multiple=True) == [0, 2]
 
 
-def test_recovery_screen_restores_terminal_on_abort(monkeypatch, capsys):
-    monkeypatch.setattr(ui.sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr(ui.sys.stdout, "isatty", lambda: True)
-
-    def abort(*args, **kwargs):
-        assert kwargs["hide_input"]
-        raise typer.Abort()
-
-    monkeypatch.setattr(typer, "prompt", abort)
-    monkeypatch.setattr(ui.secrets, "token_urlsafe", lambda n: "fake-code")
-    with pytest.raises(typer.Abort):
-        ui.recovery_code()
-    output = capsys.readouterr().out
-    assert output.index("\x1b[?1049h") < output.index("fake-code") < output.index("\x1b[?1049l")
-
-
-def test_rotation_only_from_paired_owner(tmp_path):
-    b = Broker(tmp_path / "db")
-    old, new = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
-    owner = object()
-    source = (42, "tty1")
-    client = (43, "tty2")
-    admin(b, owner, source, "enrol", {"code": old})
-    admin(b, owner, source, "pair", {"code": old})
-    with pytest.raises(Error):
-        b.dispatch("rotate", {"replacement": verifier(new)}, client)
-    for allow in [False, True]:
-        result = b.dispatch("rotate", {}, client)
-        msg = admin(b, owner, source, "next", {})
-        answer = {
-            "nonce": msg["nonce"],
-            "request_id": result["request_id"],
-            "allow": allow,
-            "replacement": verifier(new),
-        }
-        with pytest.raises(Error):
-            admin(b, object(), client, "answer", answer)
-        admin(b, owner, source, "answer", answer)
-        assert b.get("verifier") == verifier(new if allow else old)
-        assert verifier(new) not in str(b.status(result["request_id"]))
-    b.disconnect()
-    with pytest.raises(Error, match="pairing_failed"):
-        admin(b, owner, source, "pair", {"code": old})
-    assert admin(b, owner, source, "pair", {"code": new})["paired"]
-    b.db.close()
+def test_managed_entry_is_updated_and_foreign_entry_kept(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(integrations, "STATE", tmp_path / "state")
+    settings = tmp_path / ".claude.json"
+    settings.write_text(json.dumps({"mcpServers": {"narrowkey": {"command": "custom"}}}))
+    assert settings not in integrations.plan("claude-code")
+    integrations.install("claude-code", integrations.plan("claude-code"))
+    assert json.loads(settings.read_text())["mcpServers"]["narrowkey"] == {"command": "custom"}
+    settings.write_text("{}")
+    integrations.install("claude-code", integrations.plan("claude-code"))
+    entry = json.loads(settings.read_text())["mcpServers"]["narrowkey"]
+    assert entry["args"][-2:] == ["--client", "claude-code"]
+    assert entry["command"] == sys.executable
+    assert integrations.plan("claude-code") == {}
+    integrations.remove()
+    assert json.loads(settings.read_text()) == {"mcpServers": {}}
 
 
-@pytest.mark.parametrize(("mode", "decision"), [(1, "review"), (2, "allow")])
-def test_guided_policy(monkeypatch, mode, decision):
-    menus = iter([mode, 0, 2])
-    prompts = iter(
-        [
-            "eu-west-1",
-            *(["example/model"] if mode == 1 else []),
-            "s3:GetObject",
-            "arn:aws:s3:::example-bucket/reports/*",
-        ]
-    )
-    monkeypatch.setattr(ui, "choose", lambda *args: next(menus))
-    monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: next(prompts))
-    monkeypatch.setattr(typer, "confirm", lambda *args, **kwargs: False)
-    raw = json.loads(wizard.proposal(WHO["Account"], "eu-west-1"))
-    policy = wizard.Policy(raw)
-    requested = wizard.Statement.parse(raw["permissions"]["scope-1"][0], WHO["Account"])
-    assert policy.decide(requested) == decision
-    view = describe({"operation": "policy", "principal": WHO, "request": raw})
-    assert "arn:aws:s3:::example-bucket/reports/*" in view.body
-    assert decision in view.body
-    if mode == 1:
-        assert "example/model" in view.body
+def test_codex_block_replaced_in_place(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(integrations, "STATE", tmp_path / "state")
+    config = tmp_path / ".codex/config.toml"
+    config.parent.mkdir()
+    config.write_text('model = "x"\n\n[mcp_servers.other]\ncommand = "y"\n')
+    integrations.install("codex", integrations.plan("codex"))
+    changes = integrations.plan("codex")
+    assert config not in changes
+    text = config.read_text()
+    assert text.count("[mcp_servers.narrowkey]") == 1
+    assert "[mcp_servers.other]" in text
+    integrations.remove()
+    assert config.read_text() == 'model = "x"\n\n[mcp_servers.other]\ncommand = "y"\n'
 
 
-def test_detect_preferred_profile(monkeypatch, tmp_path):
-    config = tmp_path / "config"
-    config.write_text(
-        "[profile work]\nsso_session = test\nregion = eu-west-1\n"
-        "[profile demo]\nlogin_session = example\n[profile legacy]\nregion = us-east-1\n"
-    )
-    monkeypatch.setenv("AWS_CONFIG_FILE", str(config))
-    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "missing"))
-    monkeypatch.setenv("AWS_PROFILE", "work")
+def test_build_is_stable():
+    from narrowkey.local import _build
 
-    def select(title, choices):
-        assert choices == ["work", "demo", "Enter another profile"]
-        return 0
-
-    monkeypatch.setattr(ui, "choose", select)
-    assert wizard.profile_choice() == ("work", "eu-west-1")
-
-
-def test_restart_notice(monkeypatch, tmp_path):
-    monkeypatch.setattr(setup, "interactive", lambda: None)
-    monkeypatch.setattr(setup, "STATE", tmp_path)
-    (tmp_path / "registered").touch()
-    old = {
-        "level": "Development",
-        "enrolled": True,
-        "owner": True,
-        "principal": WHO,
-        "home": "eu-west-1",
-        "channel": "desktop",
-        "locked": False,
-    }
-    policy = {"account": WHO["Account"], "scope_source": "task", "regions": ["eu-west-1"]}
-    monkeypatch.setattr(setup, "rpc", lambda op: {"status": old, "policy_show": policy}[op])
-    result = CliRunner().invoke(app, ["setup", "--no-agents"])
-    assert result.exit_code == 1
-    assert "old approval screens" in result.output
-    assert "ends active tasks" in result.output
-    assert "launchctl kickstart" in result.output or "systemctl --user restart" in result.output
+    assert _build() == BUILD

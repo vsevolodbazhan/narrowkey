@@ -1,9 +1,6 @@
 """Terminal controls for interactive commands. Machine-facing commands stay separate."""
 
-import secrets
 import shutil
-import sys
-from contextlib import contextmanager
 
 import typer
 
@@ -62,28 +59,3 @@ def choose(title_text, choices, *, multiple=False, selected=()):
         return sorted(picks)
     done(choices[index])
     return index
-
-
-@contextmanager
-def private_screen():
-    # Avoid leaving the recovery code in normal screen history, including after Ctrl-C.
-    typer.echo("\033[?1049h\033[2J\033[H", nl=False, color=True)
-    try:
-        yield
-    finally:
-        typer.echo("\033[2J\033[?1049l", nl=False, color=True)
-
-
-def recovery_code():
-    if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise typer.Abort()
-    code = secrets.token_urlsafe(24)
-    with private_screen():
-        title("Save your Narrowkey recovery code")
-        typer.echo("  Store it in a password manager. You need it to pair a new terminal.\n")
-        typer.secho("  " + code + "\n", bold=True, fg="cyan")
-        while not secrets.compare_digest(
-            typer.prompt("  Paste the saved code", hide_input=True).encode(), code.encode()
-        ):
-            typer.secho("  Codes differ. Try again.", fg="yellow")
-    return code

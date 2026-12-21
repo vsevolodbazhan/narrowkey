@@ -39,13 +39,13 @@ def execute(grant_id, command):
         return subprocess.run(command, env=env, check=False).returncode  # noqa: S603  # nosec B603
 
 
-def mcp_server():
+def mcp_server(client_name=None):
     from mcp.server import MCPServer
     from mcp.server.mcpserver import Context
 
     from .inline import Inline
 
-    inline = Inline()
+    inline = Inline(client_name)
 
     server = MCPServer("narrowkey", log_level="ERROR")
 
