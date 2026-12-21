@@ -58,6 +58,10 @@ GitHub Actions runs all nine checks on each pull request, push to `main`, and ma
 
 [`tests/test_live_aws.py`](../tests/test_live_aws.py) checks that AWS enforces Narrowkey grants. It makes three-layer grants from Narrowkey IAM statements. It tests that AWS denies reads of other objects, wider list requests, and deeper folder listings. It also tests that AWS denies writes, copies, deletes, and bucket changes. It checks that AWS denies `sts:AssumeRole` and `sts:GetScopedCredentials`, and that grants expire.
 
+Another test sends a task and its requests through the broker and the login helper. It then uses the grants with the AWS SDK.
+That test needs an AWS browser login or IAM Identity Center profile. It skips a role profile, such as the CI profile.
+
+Each run writes its test objects under a unique `narrowkey-live/` prefix and deletes them at the end.
 If the live AWS environment variables are not set, `pytest` skips these tests.
 
 ### Deploy the test account stack
