@@ -126,7 +126,9 @@ def describe(message, inline=False):
             headline = human(statements[0]["actions"][0])
             scope(statements)
         else:
-            headline = f"{len(statements)} permissions"
+            names = list(dict.fromkeys(human(st["actions"][0]) for st in statements))
+            # Clients that fold the form show only the headline: name the actions there.
+            headline = ", ".join(names) if inline else f"{len(statements)} permissions"
             for label, wanted in (("Needs approval", True), ("Already allowed", False)):
                 group = [st for i, st in enumerate(statements) if (i in blocked) == wanted]
                 if group:

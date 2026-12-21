@@ -34,6 +34,19 @@ def form(msg):
             second += f" and {more} more"
         else:
             lines.pop(first)
+    if first is None:
+        # Several permissions: show the first one that needs approval, then the count.
+        for label in ("Needs approval", "Already allowed"):
+            if label in lines:
+                start = lines.index(label) + 1
+                group = []
+                while start + len(group) < len(lines) and lines[start + len(group)].startswith(" "):
+                    group.append(lines[start + len(group)].strip())
+                if group:
+                    second = f"{label}: {group[0]}"
+                    if len(group) > 1:
+                        second += f" and {len(group) - 1} more"
+                    break
     title = f"Narrowkey {view.title[0].lower()}{view.title[1:]}: {head}"
     text = "\n".join([title, *([second] if second else []), "", *lines]).rstrip()
     # No fields: the client's Accept approves and Decline denies, in one step.

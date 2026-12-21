@@ -905,3 +905,31 @@ def test_grant_reply_gives_run_command_instead_of_profile():
     listed = client.with_run({"grants": [{"grant_id": "g-2", "profile": "p"}, {"grant_id": "g-3"}]})
     assert "run" in listed["grants"][0]
     assert "run" not in listed["grants"][1]
+
+
+def test_form_names_several_permissions_in_its_first_two_lines():
+    from narrowkey.local import inline
+
+    statement = {"actions": ["s3:GetObject"], "region": "ap-south-1"}
+    msg = {
+        "operation": "grant",
+        "principal": WHO,
+        "task": {"goal": "Explore S3", "destination": "process"},
+        "blocking": [{"index": 1}, {"index": 2}],
+        "request": {
+            "justification": "j",
+            "seconds": 300,
+            "statements": [
+                {
+                    "actions": ["s3:ListBucket"],
+                    "resources": ["arn:aws:s3:::b"],
+                    "region": "ap-south-1",
+                },
+                {**statement, "resources": ["arn:aws:s3:::b/data/*"]},
+                {**statement, "resources": ["arn:aws:s3:::b/logs/*"]},
+            ],
+        },
+    }
+    first, second = inline.form(msg)[0].splitlines()[:2]
+    assert first == "Narrowkey access request: List bucket, Get object"
+    assert second == "Needs approval: s3:GetObject, arn:aws:s3:::b/data/*, ap-south-1 and 1 more"
