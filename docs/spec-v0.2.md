@@ -179,20 +179,17 @@ AWS profile
     narrowkey-mgmt
     Sign in to another account
 
-Region
-  > us-east-1
-    eu-west-1
-    Other
-
 Opening the browser to sign in to narrowkey…
 ✓ Signed in
 
 AWS account       123456789012
 Role              Investigator
-Region            eu-west-1
+Regions           Any
 Local protection  Development
 
-Apps running as you can still use this profile directly.
+Agents can use the narrowkey profile directly and skip Narrowkey.
+Move it into Narrowkey? The AWS CLI will no longer see it. [Y/n]
+✓ Moved narrowkey out of ~/.aws/config
 
 How should Narrowkey decide requests?
   > Ask me each time
@@ -222,15 +219,16 @@ Ask an agent to do something on AWS. You approve in the conversation.
 1. Run setup in one interactive terminal. Reject piped input. Do not ask for a recovery code or a second terminal.
 2. Register the per-user service without a question and wait until it answers.
    If an earlier version of the service runs, ask before a restart. A restart ends active tasks.
-3. List AWS profiles that use browser login or IAM Identity Center. Ask for a region only if the profile has none.
+3. List AWS profiles that use browser login or IAM Identity Center. Do not ask for a region.
+   Call STS in the region of the profile, or in `us-east-1` if the profile has none.
 4. Sign in through the [login helper](#development-login). Open the browser only if the profile session has expired.
    Show the account and role from AWS and the protection level.
    Offer to move the profile and its sign-in token from `~/.aws` into the Narrowkey state folder.
    After the move, agents cannot find the profile with the AWS CLI. Uninstall puts it back.
-   If the user keeps the profile in `~/.aws`, show the same-user warning on one line.
+   If the user keeps the profile in `~/.aws`, do not ask again.
 5. Ask for the decision mode. Manual approval needs no more input.
    AI review states which data goes to OpenRouter, then asks for a model ID and a key. Custom rules ask for a policy file.
-   Allow requests only in the home region. A rerun or a policy file can add regions.
+   Allow requests in all regions of the partition. Each decision shows the region of each permission.
 6. Detect agent hosts and select the installed hosts. List the files to change and ask one time. Keep unrelated settings.
    List each agent config folder, such as the folders in `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, one time.
    Record each selected agent as a [connected client](#approval-channels).
@@ -248,7 +246,7 @@ Narrowkey setup
 
 AWS account       123456789012
 Role              Investigator
-Region            eu-west-1
+Regions           Any
 Decisions         Ask me each time
 Agents            Codex, Claude Code
 
@@ -501,8 +499,10 @@ rules:
 
 Each name in `ceiling` refers to a named set in `permissions`. Its statements define the outer scope for ordinary grants.
 A rule with `permissions: batch-42` applies its decision to each statement in that set. Reject unknown names.
-Pin each policy to the login account, one STS home region, and a nonempty list of allowed endpoint regions.
-Use the same fields in manual mode. Changing the STS home region ends the login and needs a new sign-in.
+Pin each policy to the login account and one STS home region. Changing the STS home region needs a new sign-in.
+Requests can use any region in the partition of the STS home region. AWS enforces the region of each statement.
+The optional `regions` list limits only the decisions that Narrowkey makes without the user, from rules or the reviewer.
+Outside the list, such a request needs a decision from the user.
 Reject account mismatches. The example shows the defaults for omitted limits and flags.
 In policy mode, select named sets within the ceiling or pass narrower statements under `scope.statements`.
 In task mode, pass the proposed finite statements directly. The owner can narrow them before accepting.
@@ -582,10 +582,10 @@ Use arrays of strings for `actions` and `resources`. Policy durations use a posi
 
 | Object | Mandatory fields | Optional fields and defaults |
 |---|---|---|
-| Policy | `version` (2), `account` (12 digits as a string), `sts_region`, `regions`, `scope_source`, `defaults` with `decision` | Limits and booleans inside `defaults` use the example values. `rules` defaults to an empty list. See mode fields below. |
+| Policy | `version` (2), `account` (12 digits as a string), `sts_region`, `scope_source`, `defaults` with `decision` | Limits and booleans inside `defaults` use the example values. `regions` limits automatic decisions. `rules` defaults to an empty list. See mode fields below. |
 | Statement | `actions` with exactly one action, `resources` with its targets, and one endpoint `region` | `prefix` is mandatory for `s3:ListBucket` and `s3:ListBucketVersions` only. `generated_resources` is optional for [AWS-assigned IDs](#aws-assigned-ids) only. |
 | Rule | `decision` and either statement fields directly on the rule or `permissions` with one set name | None. Apply the decision to the expanded statements. |
-| `create_task` | `goal`, `scope`, `regions` | `evidence` (absent), `destination` (`process`), `max_grants`, `max_resources`, `deadline` (policy limits from proposal time) |
+| `create_task` | `goal`, `scope` | `regions` (no effect), `evidence` (absent), `destination` (`process`), `max_grants`, `max_resources`, `deadline` (policy limits from proposal time) |
 | Scoped `request_access` | `task_id`, `seconds`, `justification`, `evidence`, `region`, and either one inline statement or a nonempty `statements` array | `mode` (`scoped`), `destination` (task destination) |
 | Full `request_access` | `task_id`, `mode` (`full`), `seconds`, `justification`, `evidence` | None. Process delivery only. No region restriction beyond the AWS parent. |
 | `get_task`, `list_grants` | `task_id` | None |
@@ -599,8 +599,7 @@ The optional `reviewer` object contains only `provider` and `model`. Include it 
 Task `scope` contains exactly one of `sets` (nonempty name list, policy mode only) or `statements` (nonempty statement list).
 Expand set names and freeze statements at approval. Task statements use the owner forms under [resource matching](#resource-matching).
 Grant requests use the agent forms. Reject mixed inline and array forms. Normalize inline input to a one-element list.
-Use nonempty arrays of region names for `regions`. Each policy statement names one allowed endpoint region.
-Task regions must equal the regions of its expanded statements and form a subset of policy regions.
+Each statement names one endpoint region in the partition of the policy. The task `regions` field is optional and has no effect.
 Reject a destination that differs from the task's. The top-level `region` sets the profile default.
 Inline requests put `actions`, `resources` and any allowed `prefix` or `generated_resources` at the top level.
 For an inline statement, that same field also sets its endpoint region. Keep existing single-region requests valid.
@@ -852,8 +851,8 @@ These examples exercise the generic compiler and its exceptions. The table does 
 | `s3:ListBucket` | One bucket ARN and a separate literal `prefix` ending in `/`. | Restrict `s3:prefix` with `StringLike` to that prefix plus a broker-generated trailing star. |
 | `logs:FilterLogEvents` | Exact [log group ARN](https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_LogGroup.html) with its IAM suffix `:*`. | All matching events in that group. Filter text cannot narrow the grant. |
 | [`logs:GetLogEvents`](https://docs.aws.amazon.com/service-authorization/latest/reference/list_logs.html) | Task bound ends in `:log-stream:*` under one group. Grant names one stream. | No access to sibling streams through that grant. |
-| [`iam:ListRoles`](https://docs.aws.amazon.com/service-authorization/latest/reference/list_iam.html) | Owner scope uses `*`. Agent sends `[]`. | All roles in the account. The endpoint region cannot narrow the result. |
-| `ec2:DescribeInstances` | Owner scope uses `*`. Agent sends an empty resource list and the approved region. | Generate `Resource: "*"` for this action only. State that all instances in the region are visible. |
+| [`iam:ListRoles`](https://docs.aws.amazon.com/service-authorization/latest/reference/list_iam.html) | Use `["*"]` or `[]`. | All roles in the account. The endpoint region cannot narrow the result. |
+| `ec2:DescribeInstances` | Use `["*"]` or `[]` and the approved region. | Generate `Resource: "*"` for this action only. State that all instances in the region are visible. |
 
 ### Endpoint regions
 
@@ -1053,7 +1052,7 @@ An ended task or expired grant returns `expired`. A lock invalidates pending req
 Reject unknown or foreign IDs without disclosing another session's state.
 Return stable error codes including `denied`, `expired`, `locked`, `approval_timeout`, `owner_offline`, and `unsupported_scope`.
 If a request is not valid, add a `detail` text that tells the agent how to correct it.
-For example, name a missing field or the allowed regions.
+For example, name a missing field or a resource path rule.
 Use `invalid_request` for malformed input, `signed_out` for missing login, and `limit_exhausted` for spent capacity.
 Before assigning a request ID, return only an `error` field on failure.
 Exclude secrets, raw SDK exceptions, and unrelated task details from errors.

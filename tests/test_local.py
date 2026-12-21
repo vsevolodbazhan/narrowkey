@@ -939,12 +939,45 @@ def test_errors_tell_the_agent_how_to_fix_the_request(local):
         local.dispatch("create_task", task, PEER)
     assert "missing actions" in str(caught.value.detail)
     assert "unknown action" in str(caught.value.detail)
-    statement = {"actions": ["s3:ListAllMyBuckets"], "region": "ap-south-1", "resources": ["*"]}
-    task = {**task, "regions": ["ap-south-1"], "scope": {"statements": [statement]}}
+    statement = {"actions": ["s3:ListAllMyBuckets"], "region": "cn-north-1", "resources": ["*"]}
+    task = {"goal": "Count buckets", "scope": {"statements": [statement]}}
     with pytest.raises(Error) as caught:
         local.dispatch("create_task", task, PEER)
-    assert "allowed regions: eu-central-1, eu-west-1, us-east-1" in str(caught.value.detail)
+    assert "another AWS partition" in str(caught.value.detail)
     assert transport.reply(caught.value)["detail"] == caught.value.detail
+
+
+def test_any_region_in_manual_mode_and_limits_only_automatic_decisions():
+    manual = Policy(
+        {
+            "version": 2,
+            "scope_source": "task",
+            "account": ACCOUNT,
+            "sts_region": "us-east-1",
+            "regions": ["us-east-1"],
+            "defaults": {"decision": "ask"},
+        }
+    )
+    far = Statement.parse(
+        {"actions": ["s3:ListAllMyBuckets"], "region": "ap-south-1", "resources": ["*"]}, ACCOUNT
+    )
+    assert manual.inside(far)
+    assert manual.decide(far) == "ask"
+    assert manual.expand({"statements": [far.wire(True)]})
+    reviewed = Policy(
+        {
+            **manual.raw,
+            "defaults": {"decision": "review"},
+            "reviewer": {"provider": "openrouter", "model": "m"},
+        }
+    )
+    near = Statement.parse(
+        {"actions": ["s3:ListAllMyBuckets"], "region": "us-east-1", "resources": ["*"]}, ACCOUNT
+    )
+    assert reviewed.decide(near) == "review"
+    assert reviewed.decide(far) == "ask"
+    unlimited = Policy({k: v for k, v in reviewed.raw.items() if k != "regions"})
+    assert unlimited.decide(far) == "review"
 
 
 @pytest.mark.parametrize("resources", [[], ["*"]])

@@ -94,7 +94,8 @@ def describe(message, inline=False):
         )
         account()
         add("Decisions", policy_mode(request))
-        add("Regions", ", ".join(request["regions"]))
+        if request.get("regions"):
+            add("Automatic in", ", ".join(request["regions"]))
         d = request["defaults"]
         add("Limits", f"{d.get('max_grants', 6)} grants, {d.get('max_resources', 4)} resources")
         add(

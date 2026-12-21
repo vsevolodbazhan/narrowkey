@@ -94,7 +94,6 @@ def test_first_run_transcript(broker, monkeypatch, tmp_path):
     keys(
         monkeypatch,
         ENTER,  # profile narrowkey
-        ENTER,  # region us-east-1
         ENTER,  # ask me each time
         *[DOWN] * 5,  # agents: Codex is preselected, also select T3 Code
         SPACE,
@@ -106,11 +105,9 @@ def test_first_run_transcript(broker, monkeypatch, tmp_path):
         "Narrowkey setup",
         "AWS profile",
         "✓ narrowkey",
-        "Region",
-        "✓ us-east-1",
         "AWS account       123456789012",
         "Role              Investigator",
-        "Region            us-east-1",
+        "Regions           Any",
         "Local protection  Development",
         "Apps running as you can still use this profile directly.",
         "How should Narrowkey decide requests?",
@@ -142,7 +139,7 @@ def test_first_run_transcript(broker, monkeypatch, tmp_path):
 
 def test_expired_session_opens_browser_once(broker, monkeypatch):
     broker.put("expired", True)
-    keys(monkeypatch, ENTER, ENTER, ENTER)
+    keys(monkeypatch, ENTER, ENTER)
     result, out = run("--no-agents")
     assert result.exit_code == 0, out
     assert out.count("Opening the browser to sign in to narrowkey…") == 1
@@ -151,7 +148,7 @@ def test_expired_session_opens_browser_once(broker, monkeypatch):
 
 
 def test_rerun_keeps_everything(broker, monkeypatch):
-    keys(monkeypatch, ENTER, ENTER, ENTER)
+    keys(monkeypatch, ENTER, ENTER)
     assert run("--no-agents")[0].exit_code == 0
     policy = broker.policy
     broker.put("clients", ["codex"])
@@ -176,7 +173,7 @@ def test_rerun_keeps_everything(broker, monkeypatch):
 
 
 def test_upgrade_asks_before_restart(broker, monkeypatch):
-    keys(monkeypatch, ENTER, ENTER, ENTER)
+    keys(monkeypatch, ENTER, ENTER)
     assert run("--no-agents")[0].exit_code == 0
     stale = {**broker.dispatch("status", {}, AGENT), "build": "old"}
     restarted = []
@@ -413,7 +410,7 @@ def test_task_form_matches_transcript():
 
 
 def test_status_in_terminal(broker, monkeypatch):
-    keys(monkeypatch, ENTER, ENTER, ENTER)
+    keys(monkeypatch, ENTER, ENTER)
     assert run("--no-agents")[0].exit_code == 0
     from narrowkey import cli
 
@@ -463,7 +460,7 @@ def test_opencode_with_mcp_section_is_skipped_with_reason(broker, monkeypatch, t
     settings.parent.mkdir(parents=True)
     settings.write_text('{\n  // mine\n  "mcp": {"other": {}},\n}\n')
     monkeypatch.setattr(integrations, "installed", lambda name: name == "opencode")
-    keys(monkeypatch, ENTER, ENTER, ENTER, ENTER)
+    keys(monkeypatch, ENTER, ENTER, ENTER)
     result, out = run()
     assert result.exit_code == 0, out
     assert "! Skipped OpenCode: ~/.config/opencode/opencode.json already has an mcp section." in out
@@ -510,7 +507,7 @@ def test_old_manifest_still_uninstalls(monkeypatch, tmp_path):
 
 def test_clearing_an_agent_disconnects_it(broker, monkeypatch, tmp_path):
     monkeypatch.setattr(integrations, "installed", lambda name: name in ("codex", "gemini"))
-    keys(monkeypatch, ENTER, ENTER, ENTER, ENTER)
+    keys(monkeypatch, ENTER, ENTER, ENTER)
     assert run(input="\n")[0].exit_code == 0
     assert broker.trusted() == {"codex", "gemini"}
     keys(monkeypatch, *[DOWN] * 3, ENTER, SPACE, ENTER)  # Agents, then clear Codex
@@ -545,7 +542,7 @@ def test_other_claude_config_folder_is_listed_and_configured(broker, monkeypatch
     monkeypatch.setattr(
         integrations, "installed", lambda name: name == "claude-code:~/.claude-personal"
     )
-    keys(monkeypatch, ENTER, ENTER, ENTER, ENTER)
+    keys(monkeypatch, ENTER, ENTER, ENTER)
     result, out = run(input="\n")
     assert result.exit_code == 0, out
     assert "✓ Claude Code (~/.claude-personal)" in out
@@ -617,10 +614,11 @@ def test_setup_moves_profile_and_signs_in_privately(broker, monkeypatch, tmp_pat
     home, _ = aws_home(tmp_path)
     monkeypatch.delenv("AWS_CONFIG_FILE", raising=False)
     monkeypatch.delenv("AWS_LOGIN_CACHE_DIRECTORY", raising=False)
-    keys(monkeypatch, ENTER, ENTER, ENTER)
+    keys(monkeypatch, ENTER, ENTER)
     result, out = run("--no-agents", input="\n")
     assert result.exit_code == 0, out
-    assert "Agents can use narrowkey without asking. Move it into Narrowkey? [Y/n]" in out
+    assert "Agents can use the narrowkey profile directly and skip Narrowkey." in out
+    assert "Move it into Narrowkey? The AWS CLI will no longer see it. [Y/n]" in out
     assert "✓ Moved narrowkey out of ~/.aws/config" in out
     assert "Apps running as you can still use this profile directly." not in out
     assert "narrowkey" not in (home / ".aws/config").read_text()
@@ -638,10 +636,11 @@ def test_declined_move_is_not_asked_again(broker, monkeypatch, tmp_path):
     home, _ = aws_home(tmp_path)
     monkeypatch.delenv("AWS_CONFIG_FILE", raising=False)
     monkeypatch.delenv("AWS_LOGIN_CACHE_DIRECTORY", raising=False)
-    keys(monkeypatch, ENTER, ENTER, ENTER)
+    keys(monkeypatch, ENTER, ENTER)
     result, out = run("--no-agents", input="n\n")
     assert result.exit_code == 0, out
-    assert "Apps running as you can still use this profile directly." in out
+    assert "Agents can use the narrowkey profile directly and skip Narrowkey." in out
+    assert "Move it into Narrowkey? The AWS CLI will no longer see it. [Y/n] n" in out
     assert "[profile narrowkey]" in (home / ".aws/config").read_text()
     keys(monkeypatch, ENTER)
     result, out = run()

@@ -9,12 +9,10 @@ import botocore.session
 import typer
 
 from . import ui
-from .iam import regions
 from .policy import Policy
 from .schema import Error, dumps, parse, require
 
 NAME = re.compile(r"[\w.@+=,-]{1,128}")
-COMMON = ("us-east-1", "eu-west-1")
 
 
 def profiles():
@@ -59,22 +57,6 @@ def profile_choice():
     return names[index], found[names[index]].get("region")
 
 
-def region_choice():
-    env = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
-    options = list(dict.fromkeys([*([env] if env in regions() else []), *COMMON]))
-    index = ui.choose("Region", [*options, "Other"])
-    if index < len(options):
-        return options[index]
-    ui.erase(1)  # replace "✓ Other" with the region itself
-    while True:
-        value = typer.prompt("  Region").strip()
-        ui.erase(1)
-        if value in regions():
-            ui.done(value)
-            return value
-        ui.warn("Enter an AWS region such as ap-south-1.")
-
-
 def reviewer_key():
     typer.echo("  OpenRouter receives the task goal, scope, request and evidence.")
     return typer.prompt("  OpenRouter key", hide_input=True)
@@ -109,7 +91,6 @@ def proposal(account, home):
         "scope_source": "task",
         "account": account,
         "sts_region": home,
-        "regions": [home],
         "defaults": {"decision": "ask"},
     }
     key = None

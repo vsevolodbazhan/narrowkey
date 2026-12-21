@@ -6,20 +6,20 @@ description: Request scoped AWS access for the user's current task using Narrowk
 # Narrowkey
 
 Use Narrowkey when the task needs AWS. Do not search for credentials or use another profile.
-If a request fails, read `detail` in the reply and fix the request. It names wrong fields and allowed regions.
+If a request fails, read `detail` in the reply and fix the request. It names wrong fields and path rules.
 
 Prefer the MCP tools. The user approves each decision in a form inside the conversation.
 Never answer a form for the user. Use the CLI if MCP is unavailable.
 If the broker returns `owner_offline`, ask the user to run `narrowkey approve` in a terminal, then try again.
 If it returns `login_required`, ask the user to run `narrowkey login`.
 
-1. Send the user's goal, allowed regions and a finite scope to `create_task`.
+1. Send the user's goal and a finite scope to `create_task`.
    Use a named set or statements with one IAM action, endpoint region and resource list each.
    Use `["*"]` as the resource list for an action without resource ARNs, such as `s3:ListAllMyBuckets`.
    For example, pipe this proposal into `narrowkey propose`.
 
    ```json
-   {"goal":"Check batch 42","regions":["eu-west-1"],"scope":{"sets":["registry"]}}
+   {"goal":"Check batch 42","scope":{"sets":["registry"]}}
    ```
 
 2. For a pending decision, poll `get_request` or `narrowkey status --request ID` for the decision. Wait for the owner.

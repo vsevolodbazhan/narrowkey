@@ -11,6 +11,7 @@ import typer
 
 from . import BUILD, custody, integrations, ui, wizard
 from .broker import TRUST_NOTE, WARNING
+from .iam import regions
 from .integrations import LABELS, MANUAL
 from .presentation import describe, literal, policy_mode, role
 from .provider import clean_env
@@ -203,11 +204,9 @@ def offer_move(profile, home, quiet=False):
             typer.echo(f"\n  {WARNING}")
         return False
     others = custody.shared_session(profile)
-    typer.echo()
-    question = f"Agents can use {literal(profile)} without asking. Move it into Narrowkey?"
-    if not ui.confirm(question, default=True):
+    typer.echo(f"\n  Agents can use the {literal(profile)} profile directly and skip Narrowkey.")
+    if not ui.confirm("Move it into Narrowkey? The AWS CLI will no longer see it.", True):
         kept(profile)
-        typer.echo(f"  {WARNING}")
         return False
     custody.move(profile)
     try:
@@ -225,7 +224,7 @@ def summary(who, home, policy=None, clients=None):
     typer.echo()
     ui.row("AWS account", literal(who["Account"]))
     ui.row("Role" if ":assumed-role/" in who["Arn"] else "Identity", literal(role(who)))
-    ui.row("Region", home)
+    ui.row("Regions", "Any")
     if policy is None:
         ui.row("Local protection", "Development")
         return
@@ -253,8 +252,9 @@ def overview(info, policy):
 
 
 def choose_profile():
+    """Narrowkey calls AWS sign-in from the profile's region. Requests may use any region."""
     profile, region = wizard.profile_choice()
-    return profile, region or wizard.region_choice()
+    return profile, region if region in regions() else "us-east-1"
 
 
 def decisions(account, home):

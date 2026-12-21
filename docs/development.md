@@ -20,7 +20,7 @@ Use the arrow keys and Enter to choose an option. In the agent list, press Space
 Setup opens the browser only if the AWS session of the profile has expired.
 Use `--no-agents` to test without changing any agent settings.
 
-Run setup again at any time. It shows the current account, region, decisions and agents.
+Run setup again at any time. It shows the current account, decisions and agents.
 After an update, setup asks to restart the service. A restart ends active tasks and keeps your settings.
 After a restart, the service signs in again with the same profile while its AWS session is valid.
 If the session has expired, run `uv run --locked narrowkey login`.
@@ -50,7 +50,6 @@ Approve the task in the `narrowkey approve` terminal. Approval of this task alon
 uv run --locked narrowkey propose <<'JSON'
 {
   "goal": "Check the batch registry",
-  "regions": ["eu-west-1"],
   "scope": {
     "statements": [{
       "actions": ["dynamodb:DescribeTable"],

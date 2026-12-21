@@ -19,18 +19,21 @@ class Policy:
     def __init__(self, data):
         fields(
             checked(data),
-            "version account sts_region regions scope_source defaults",
-            "ceiling permissions rules reviewer",
+            "version account sts_region scope_source defaults",
+            "regions ceiling permissions rules reviewer",
         )
         self.raw = data
         self.account = data["account"]
         require(data["version"] == 2 and re.fullmatch("[0-9]{12}", self.account))
         self.home = data["sts_region"]
-        self.regions = set(strings(data["regions"]))
-        require(
-            self.home in regions()
-            and all(regions().get(r) == regions()[self.home] for r in self.regions)
-        )
+        require(self.home in regions(), detail=f"unknown region {self.home}")
+        self.partition = regions()[self.home]
+        # Requests may use any region in the partition. The user sees the region in each
+        # decision and AWS enforces it per statement. A region list limits only decisions
+        # that Narrowkey makes without asking: rules and the AI reviewer.
+        every = {r for r, p in regions().items() if p == self.partition}
+        self.regions = set(strings(data["regions"])) if "regions" in data else every
+        require(self.regions <= every, detail="regions must share the partition of sts_region")
         d = data["defaults"]
         fields(
             d,
@@ -89,16 +92,14 @@ class Policy:
             require(isinstance(scope["statements"], list))
             result = tuple(Statement.parse(s, self.account) for s in scope["statements"])
         require(result and len(result) == len(set(result)), detail="duplicate or empty scope")
-        outside = sorted({s.region for s in result} - self.regions)
-        require(
-            not outside,
-            detail=f"region {', '.join(outside)} is not allowed; "
-            f"allowed regions: {', '.join(sorted(self.regions))}",
-        )
+        other = sorted({s.region for s in result if regions()[s.region] != self.partition})
+        require(not other, detail=f"region {', '.join(other)} belongs to another AWS partition")
         return result
 
     def inside(self, st):
-        return st.region in self.regions and (self.manual or contained(self.ceiling, st))
+        return regions()[st.region] == self.partition and (
+            self.manual or contained(self.ceiling, st)
+        )
 
     def decide(self, st, preapproved=False):
         if not self.inside(st):
@@ -116,6 +117,8 @@ class Policy:
                 ):
                     choices.append(d)
         decision = strictest(choices)
+        if st.region not in self.regions:
+            decision = strictest([decision, "ask"])
         if (
             preapproved
             and decision != "deny"

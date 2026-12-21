@@ -24,7 +24,6 @@ from .schema import (
     parse,
     require,
     seconds,
-    strings,
     timestamp,
 )
 
@@ -777,16 +776,12 @@ class Broker:
         return g.result()
 
     def create(self, data, peer, client=None):
-        fields(data, "goal scope regions", "deadline max_resources max_grants destination evidence")
+        fields(data, "goal scope", "regions deadline max_resources max_grants destination evidence")
         require(isinstance(data["goal"], str) and isinstance(data.get("evidence", ""), str))
         p = self.policy
         bounds = p.expand(data["scope"])
         if version_targets(bounds):
             client = None
-        require(
-            set(strings(data["regions"])) == {s.region for s in bounds},
-            detail="regions must list exactly the regions used in the scope",
-        )
         require(all(p.inside(s) for s in bounds), "denied")
         dest = data.get("destination", "process")
         require(
