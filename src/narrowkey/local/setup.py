@@ -374,6 +374,13 @@ def safe_policy():
 
 
 def approve():
+    try:
+        decide()
+    except KeyboardInterrupt, typer.Abort:
+        typer.echo("\n  Stopped. Pending requests were declined.")
+
+
+def decide():
     interactive()
     with connect(True) as sock:
         result = request(sock, "pair", {})

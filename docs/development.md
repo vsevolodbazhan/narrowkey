@@ -8,61 +8,43 @@ A process that receives scoped credentials can copy them until AWS expiry.
 
 ## Start
 
-Use Python 3.15 and a named AWS browser login or IAM Identity Center profile.
-For the first test, start the broker in a terminal and leave it open.
+Use Python 3.15 and a named AWS browser login or IAM Identity Center profile. Run setup in one terminal.
 
 ```sh
 uv sync --locked
-uv run --locked narrowkey serve
+uv run --locked narrowkey setup
 ```
 
-In another terminal, run setup. Use `--no-agents` to test without changing any agent settings.
+Setup starts the Narrowkey service and keeps it running when you sign in to your computer.
+Use the arrow keys and Enter to choose an option. In the agent list, press Space to select or clear an agent.
+Setup opens the browser only if the AWS session of the profile has expired.
+Use `--no-agents` to test without changing any agent settings.
 
-```sh
-uv run --locked narrowkey setup --no-agents
-uv run --locked narrowkey doctor
-```
-
-Setup can also register a per-user service if you start setup without a running broker.
-Use the arrow keys and Enter to choose an option. In the agent list, press Space to select each agent.
-Keep the recovery code in a password manager outside the agent's reach.
-Setup shows the code on a separate screen. Paste the saved code back into the hidden prompt.
-
-When setup asks, run `uv run --locked narrowkey approve` in a separate terminal.
-Enter the recovery code there. Use this terminal for sign-in, policy changes, unlocks and recovery.
-If you previously used system dialogs, restart the broker and reconnect with your saved code.
-Restart ends the current login and all active tasks. The broker keeps the saved policy.
-
-If you shared the code, run `uv run --locked narrowkey rotate-code` outside the owner terminal.
-Approve the change in the owner terminal and save the new code. The old code then stops working.
-
-Check the proposed profile, then check the identity that AWS returns.
-Use manual mode and select an endpoint region that your test account allows.
-The examples use `eu-west-1`. Change both region fields and the region in the ARN for another region.
+Run setup again at any time. It shows the current account, region, decisions and agents.
+After an update, setup asks to restart the service. A restart ends active tasks and keeps your settings.
+After a restart, the service signs in again with the same profile while its AWS session is valid.
+If the session has expired, run `uv run --locked narrowkey login`.
+Use `uv run --locked narrowkey status` to check the service.
 
 ## Approve requests in your client
 
-In Claude Desktop, T3 Code or another MCP host, add the stdio command and arguments shown by setup.
-Use `narrowkey setup --agents claude-desktop` or `narrowkey setup --agents t3` to see them again.
-Register the server once. The active provider must support MCP forms.
+Setup connects each agent that you select. A connected agent shows each Narrowkey decision in the conversation.
+Select **Approve** or **Deny**. The agent continues after your decision.
 
-1. Ask the agent to use Narrowkey for an AWS task.
-2. In the owner terminal, check the first request. Select **Pair this client and decide inside it**.
-3. Enter the six digits from the client's form in the owner terminal. Keep your recovery code out of the client.
-4. Review the AWS account, task and scope in the client. Select **Approve task** or **Deny**.
+For T3 Code or Claude Desktop, add the MCP server command that setup shows, for example `narrowkey mcp --client t3-code`.
+Use `narrowkey setup --agents t3-code` to see the command again. The active provider must support MCP forms.
 
-Only pair clients you trust. The broker relies on the client to show the request and report your answer.
-Paired clients can handle their own task and access decisions after you close the owner terminal.
-For one request only, use the ordinary approval option in the terminal and skip pairing.
-Clients without forms, CLI requests and tasks that need service version checks use the owner terminal.
+Other requests go to a terminal. These are CLI requests, clients without forms, unlocks and catalog updates.
+When an agent reports `owner_offline`, run `uv run --locked narrowkey approve` in a terminal and leave it open.
+Press Ctrl-C to stop it.
 
-Pair again after the MCP adapter or broker restarts, or after a lock, login or change of policy.
-Use `narrowkey lock` to remove all client pairings and suspend active tasks.
+A connected client can answer forms for you. Another app that runs as you can use the same client name.
+That app can also use your AWS profile directly. The Development preview cannot prevent this.
 
 ## Try a task
 
 Replace the example account and table with a test table in your account.
-The owner checks the goal and table. Approval of this task alone gives no credentials.
+Approve the task in the `narrowkey approve` terminal. Approval of this task alone gives no credentials.
 
 ```sh
 uv run --locked narrowkey propose <<'JSON'
@@ -113,15 +95,13 @@ Changes in AWS can persist after the unlock ends.
 
 Start with the [example policy](spec-v0.2.md#manual-start-and-custom-rules).
 Check the account, region, ceilings, automatic rules and denials before use.
-Run `narrowkey policy validate FILE`, then `narrowkey policy apply FILE` and check the owner prompt.
+Run `narrowkey policy validate FILE`, then `narrowkey policy apply FILE` in a terminal and accept the change.
 Review mode sends the task, evidence, scope and history to OpenRouter. Do not put secrets in those fields.
 If a combined grant needs approval, check the zero-based indexes in `blocking`.
 A separate request can cover independent work. The original request stays active until it ends.
 
-Use `narrowkey setup --agents codex` to preview a standalone integration.
-Other choices include `claude`, `gemini` and `opencode`.
-For T3 Code or another MCP host, register `narrowkey mcp` once at the host level.
-Use the installed executable or the absolute path in the virtual environment.
+Use `narrowkey setup --agents codex` to add one agent.
+Other choices include `claude-code`, `gemini`, `opencode`, `t3-code` and `claude-desktop`.
 The [agent skill](../src/narrowkey/local/SKILL.md) describes the six tools.
 Use `narrowkey catalog refresh` to request an AWS metadata update. Approval of the new revision closes active tasks.
 The [release checks](spec-v0.2.md#acceptance-tests-and-release-gates) still need a disposable account before publication.

@@ -8,12 +8,14 @@ description: Request scoped AWS access for the user's current task using Narrowk
 Use Narrowkey when the task needs AWS. Do not search for credentials or use another profile.
 Check `narrowkey doctor` for bypass warnings. Report risks to the owner without inspecting secrets.
 
-Prefer the MCP tools for in-client approvals. Use the CLI if MCP is unavailable.
-Only the owner can pair a client. Never ask for a recovery code, relay pairing digits or answer a form for the user.
-If the broker returns `owner_offline`, tell the owner to run `narrowkey approve` in a separate terminal.
+Prefer the MCP tools. The user approves each decision in a form inside the conversation.
+Never answer a form for the user. Use the CLI if MCP is unavailable.
+If the broker returns `owner_offline`, ask the user to run `narrowkey approve` in a terminal, then try again.
+If it returns `login_required`, ask the user to run `narrowkey login`.
 
 1. Send the user's goal, allowed regions and a finite scope to `create_task`.
    Use a named set or statements with one IAM action, endpoint region and resource list each.
+   In a task scope, use `["*"]` as the resource list for an all-resource action.
    For example, pipe this proposal into `narrowkey propose`.
 
    ```json

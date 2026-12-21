@@ -622,6 +622,9 @@ def test_setup_integrations(monkeypatch, tmp_path, name):
     assert b"--client" in one
     assert targets.plan(name) == {}
     assert path.read_bytes() == one
+    targets.remove()
+    assert not skill.parent.exists()
+    targets.install(name, targets.plan(name))
     skill.write_text("custom")
     targets.remove()
     assert skill.read_text() == "custom"

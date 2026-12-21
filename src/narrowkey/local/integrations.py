@@ -198,6 +198,8 @@ def remove():
                 continue
             if relative != settings:
                 target.unlink()
+                if not any(target.parent.iterdir()):
+                    target.parent.rmdir()
             elif name == "codex":
                 write(target, CODEX_BLOCK.sub(b"\n", raw).rstrip(b"\n") + b"\n")
             else:

@@ -28,10 +28,10 @@ def keypresses() -> Generator[Iterator[str]]:
             yield from KEY.findall(os.read(fd, 64).decode(errors="ignore"))
 
     try:
-        tty.setcbreak(fd)
+        tty.setcbreak(fd, termios.TCSANOW)  # keep keys typed before the menu appeared
         yield read()
     finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        termios.tcsetattr(fd, termios.TCSANOW, saved)
 
 
 def title(text):
