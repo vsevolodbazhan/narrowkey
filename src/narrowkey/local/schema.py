@@ -57,7 +57,8 @@ def checked(value, depth=0):
     elif isinstance(value, str):
         require(
             value.strip() and len(value.encode()) <= 4096,
-            detail='empty text is not allowed; to list a bucket, name a folder such as "events/"'
+            detail="empty text is not allowed; to list the bucket root, "
+            'send "delimiter": "/" without "prefix"'
             if not value.strip()
             else "text longer than 4096 bytes",
         )

@@ -141,10 +141,12 @@ class Statement:
     resources: tuple[str, ...]
     prefix: str = ""
     generated: tuple[str, ...] = ()
+    # One folder level: AWS accepts only requests with delimiter "/" and exactly this prefix.
+    folders: bool = False
 
     @classmethod
     def parse(cls, raw, account, *, grant=False):
-        fields(raw, "region actions resources", "prefix generated_resources")
+        fields(raw, "region actions resources", "prefix delimiter generated_resources")
         actions = strings(raw["actions"])
         require(len(actions) == 1, detail="use one IAM action per statement")
         action = actions[0]
@@ -173,9 +175,15 @@ class Statement:
             else ()
         )
         prefix = raw.get("prefix", "")
+        folders = "delimiter" in raw
         require(
-            ("prefix" in raw) == (action in LIST) and isinstance(prefix, str),
-            detail=f'{action} needs "prefix": the folder to list, ending in /'
+            not folders or (action in LIST and raw["delimiter"] == "/"),
+            detail='"delimiter" must be "/" and only list actions such as s3:ListBucket take it',
+        )
+        require(
+            (("prefix" in raw) or folders) == (action in LIST) and isinstance(prefix, str),
+            detail=f'{action} needs "prefix": the folder to list, ending in /. '
+            'To see only folder names at one level, add "delimiter": "/"'
             if action in LIST
             else 'only list actions such as s3:ListBucket take "prefix"',
         )
@@ -253,11 +261,17 @@ class Statement:
             if action in READ | LIST | {"s3:ListBucketMultipartUploads"}:
                 require(arn.startswith(f"arn:{regions()[region]}:s3:::"), UNSUPPORTED)
                 bucket, _, key = parts[5].partition("/")
-                if action in LIST:
+                if action in LIST and folders:
+                    require(
+                        prefix == "" or (prefix.strip("/") != "" and prefix.endswith("/")),
+                        detail='"prefix" must be a folder such as "events/"; '
+                        "leave it out to list the bucket root",
+                    )
+                elif action in LIST:
                     require(
                         prefix.strip("/") != "" and prefix.endswith("/"),
-                        detail='name a folder such as "events/"; '
-                        "listing a whole bucket is not supported",
+                        detail='name a folder such as "events/". To see the folders at the '
+                        'bucket root, send "delimiter": "/" without "prefix"',
                     )
                 if action in READ or prefix:
                     try:
@@ -276,7 +290,7 @@ class Statement:
                         UNSUPPORTED,
                         f'{action} takes the bucket ARN arn:aws:s3:::BUCKET and a "prefix"',
                     )
-        return cls(region, action, targets, prefix, generated)
+        return cls(region, action, targets, prefix, generated, folders)
 
     @property
     def targets(self):
@@ -288,6 +302,8 @@ class Statement:
             obj["resources"] = ["*"]
         if self.prefix:
             obj["prefix"] = self.prefix
+        if self.folders:
+            obj["delimiter"] = "/"
         if self.generated:
             obj["generated_resources"] = list(self.generated)
         return obj
@@ -300,6 +316,9 @@ class Statement:
         ):
             return False
         if self.prefix and not other.prefix.startswith(self.prefix):
+            return False
+        # A one-level listing covers only the same level, never a recursive listing.
+        if self.folders and (not other.folders or other.prefix != self.prefix):
             return False
         formats = catalog()[1][self.action][1]
         for target in other.resources:
@@ -384,11 +403,34 @@ class Statement:
                 yield replace(self, action=b)
 
 
+def parse_all(raws, account, *, grant=False):
+    """Check every statement, so one reply names all the problems."""
+    result, problems = [], []
+    for i, raw in enumerate(raws):
+        try:
+            result.append(Statement.parse(raw, account, grant=grant))
+        except Error as e:
+            problems.append((i, e))
+    if len(problems) == 1 and len(raws) == 1:
+        raise problems[0][1]
+    if problems:
+        detail = "; ".join(f"statement {i}: {e.detail or e}" for i, e in problems)
+        raise Error(str(problems[0][1]), detail)
+    return tuple(result)
+
+
 def document(statements, sts_region=None):
     items = []
     for st in statements:
         conditions = {"StringEquals": {"aws:RequestedRegion": st.region}}
-        if st.prefix:
+        if st.folders:
+            conditions["StringEquals"]["s3:delimiter"] = "/"
+            if st.prefix:
+                conditions["StringEquals"]["s3:prefix"] = st.prefix
+            else:
+                # The bucket root: no prefix, or an empty one.
+                conditions["StringEqualsIfExists"] = {"s3:prefix": ""}
+        elif st.prefix:
             conditions["StringLike"] = {"s3:prefix": st.prefix + "*"}
         items.append(
             {

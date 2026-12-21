@@ -888,8 +888,11 @@ def test_form_has_no_fields_and_accept_approves():
     assert not inline.approved(SimpleNamespace(action="accept"), label)
 
 
-def test_grant_reply_gives_run_command_instead_of_profile():
+def test_grant_reply_gives_run_command_instead_of_profile(monkeypatch):
     import shlex
+    import shutil
+
+    monkeypatch.setattr(shutil, "which", lambda _: None)
     import sys
 
     from narrowkey.local import client
@@ -902,6 +905,18 @@ def test_grant_reply_gives_run_command_instead_of_profile():
     words = shlex.split(run)
     assert words[-4:] == ["exec", "--grant", "g-1", "--"]
     assert words[0].startswith(str(Path(sys.executable).parent))
+
+
+def test_run_uses_bare_narrowkey_when_path_finds_this_install(monkeypatch):
+    import shutil
+
+    from narrowkey.local import client
+
+    script = Path(sys.executable).with_name("narrowkey")
+    monkeypatch.setattr(shutil, "which", lambda _: str(script))
+    assert client.launcher() == ["narrowkey"]
+    monkeypatch.setattr(shutil, "which", lambda _: "/elsewhere/narrowkey")
+    assert client.launcher() == [str(script)]
     listed = client.with_run({"grants": [{"grant_id": "g-2", "profile": "p"}, {"grant_id": "g-3"}]})
     assert "run" in listed["grants"][0]
     assert "run" not in listed["grants"][1]

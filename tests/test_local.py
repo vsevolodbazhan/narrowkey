@@ -1002,10 +1002,114 @@ def test_bucket_listing_needs_a_folder(local, prefix):
     task = {"goal": "List logs", "regions": [HOME], "scope": {"statements": [statement]}}
     with pytest.raises(Error) as caught:
         local.dispatch("create_task", task, PEER)
-    assert 'name a folder such as "events/"' in str(caught.value.detail)
+    assert '"delimiter": "/" without "prefix"' in str(caught.value.detail)
 
 
 def test_unknown_grant_says_what_to_do(local):
     with pytest.raises(Error, match="unknown_grant") as caught:
         local.dispatch("profile", {"grant_id": "missing"}, PEER)
     assert "list_grants" in str(caught.value.detail)
+
+
+BUCKET = "arn:aws:s3:::example-bucket"
+
+
+def folders(prefix=""):
+    st = {"actions": ["s3:ListBucket"], "region": HOME, "resources": [BUCKET], "delimiter": "/"}
+    return {**st, "prefix": prefix} if prefix else st
+
+
+@pytest.mark.parametrize("prefix", ["", "events/"])
+def test_folder_listing_is_one_level_and_enforced_by_aws(prefix):
+    st = Statement.parse(folders(prefix), ACCOUNT, grant=True)
+    assert st.folders
+    assert st.wire() == folders(prefix)
+    (allow,) = json.loads(document([st]))["Statement"]
+    assert allow["Condition"]["StringEquals"]["s3:delimiter"] == "/"
+    if prefix:
+        assert allow["Condition"]["StringEquals"]["s3:prefix"] == prefix
+    else:
+        assert allow["Condition"]["StringEqualsIfExists"] == {"s3:prefix": ""}
+    recursive = {k: v for k, v in folders("events/").items() if k != "delimiter"}
+    deeper = Statement.parse(folders("events/2026/"), ACCOUNT)
+    assert not st.covers(Statement.parse(recursive, ACCOUNT))
+    assert not st.covers(deeper)
+    assert Statement.parse(recursive, ACCOUNT).covers(deeper)
+    assert (
+        "one level"
+        in describe(
+            {
+                "operation": "grant",
+                "request": {**folders(prefix), "justification": "j", "seconds": 60},
+            }
+        ).body
+    )
+
+
+@pytest.mark.parametrize(
+    "change", [{"delimiter": ","}, {"prefix": "events"}, {"actions": ["s3:GetObject"]}]
+)
+def test_folder_listing_rejects_other_shapes(change):
+    with pytest.raises(Error):
+        Statement.parse({**folders(), **change}, ACCOUNT)
+
+
+def test_every_bad_statement_is_reported_at_once(local):
+    good = {"actions": ["s3:ListAllMyBuckets"], "region": HOME, "resources": ["*"]}
+    bad_list = {"actions": ["s3:ListBucket"], "region": HOME, "resources": [BUCKET]}
+    bad_region = {"actions": ["s3:GetBucketLocation"], "region": "xx-1", "resources": [BUCKET]}
+    task = {"goal": "Explore", "scope": {"statements": [bad_list, good, bad_region]}}
+    with pytest.raises(Error) as caught:
+        local.dispatch("create_task", task, PEER)
+    detail = str(caught.value.detail)
+    assert detail.startswith("statement 0: s3:ListBucket needs")
+    assert "statement 2: unknown region xx-1" in detail
+    assert "statement 1" not in detail
+
+
+def ask_each_time(b):
+    manual = {
+        "version": 2,
+        "scope_source": "task",
+        "account": ACCOUNT,
+        "sts_region": HOME,
+        "defaults": {"decision": "ask"},
+    }
+    assert b.owner_policy(json.dumps(manual), None)["applied"] is True
+    return b
+
+
+def test_grant_without_statements_uses_the_whole_task(local):
+    b = ask_each_time(local)
+    scope = [folders(), {"actions": ["s3:ListAllMyBuckets"], "region": HOME, "resources": ["*"]}]
+    assert b.dispatch("create_task", {"goal": "Explore", "scope": {"statements": scope}}, PEER)
+    tid = respond(b)["result"]["task_id"]
+    base = {"task_id": tid, "seconds": 60, "justification": "j", "evidence": "e"}
+    assert b.dispatch("request_access", base, PEER)["status"] == "pending"
+    answer = respond(b)
+    assert answer["status"] == "accepted"
+    assert answer["decided_by"] == "you"
+    grant = b.grants[answer["result"]["grant_id"]]
+    assert set(grant.statements) == {Statement.parse(st, ACCOUNT) for st in scope}
+    reused = b.dispatch("request_access", base, PEER)
+    assert reused["decided_by"] == "existing grant"
+
+
+def test_whole_task_grant_needs_exact_resources(local):
+    b = ask_each_time(local)
+    reads = {"actions": ["s3:GetObject"], "region": HOME, "resources": [BUCKET + "/data/*"]}
+    assert b.dispatch("create_task", {"goal": "Read", "scope": {"statements": [reads]}}, PEER)
+    tid = respond(b)["result"]["task_id"]
+    base = {"task_id": tid, "seconds": 60, "justification": "j", "evidence": "e"}
+    with pytest.raises(Error, match="unsupported_scope") as caught:
+        b.dispatch("request_access", base, PEER)
+    assert "task statement 0" in str(caught.value.detail)
+
+
+def test_denial_says_who_decided(local):
+    b = local
+    tid = task(b)
+    b.dispatch("request_access", {**COMBINED, "task_id": tid}, PEER)
+    assert respond(b, False)["decided_by"] == "you"
+    routine = {**COMBINED, "task_id": tid, "statements": COMBINED["statements"][:2]}
+    assert b.dispatch("request_access", routine, PEER)["decided_by"] == "rule"

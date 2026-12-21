@@ -3,6 +3,7 @@
 import json
 import os
 import shlex
+import shutil
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
@@ -13,9 +14,14 @@ from .transport import rpc
 
 
 def launcher():
-    """The absolute command that runs Narrowkey, so agents need not have it on PATH."""
+    """The command that runs this Narrowkey. A full path only when PATH finds another one."""
     script = Path(sys.executable).with_name("narrowkey")
-    return [str(script)] if script.is_file() else [sys.executable, "-I", "-m", "narrowkey"]
+    if not script.is_file():
+        return [sys.executable, "-I", "-m", "narrowkey"]
+    found = shutil.which("narrowkey")
+    if found and Path(found).resolve() == script.resolve():
+        return ["narrowkey"]
+    return [str(script)]
 
 
 def with_run(reply):

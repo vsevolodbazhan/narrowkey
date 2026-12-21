@@ -585,10 +585,10 @@ Use arrays of strings for `actions` and `resources`. Policy durations use a posi
 | Object | Mandatory fields | Optional fields and defaults |
 |---|---|---|
 | Policy | `version` (2), `account` (12 digits as a string), `sts_region`, `scope_source`, `defaults` with `decision` | Limits and booleans inside `defaults` use the example values. `regions` limits automatic decisions. `rules` defaults to an empty list. See mode fields below. |
-| Statement | `actions` with exactly one action, `resources` with its targets, and one endpoint `region` | `prefix` is mandatory for `s3:ListBucket` and `s3:ListBucketVersions` only. `generated_resources` is optional for [AWS-assigned IDs](#aws-assigned-ids) only. |
+| Statement | `actions` with exactly one action, `resources` with its targets, and one endpoint `region` | `prefix` is mandatory for `s3:ListBucket` and `s3:ListBucketVersions` only, except for a folder listing. `delimiter` (`/`) makes a [folder listing](#folder-listings). `generated_resources` is optional for [AWS-assigned IDs](#aws-assigned-ids) only. |
 | Rule | `decision` and either statement fields directly on the rule or `permissions` with one set name | None. Apply the decision to the expanded statements. |
 | `create_task` | `goal`, `scope` | `regions` (no effect), `evidence` (absent), `destination` (`process`), `max_grants`, `max_resources`, `deadline` (policy limits from proposal time) |
-| Scoped `request_access` | `task_id`, `seconds`, `justification`, `evidence`, `region`, and either one inline statement or a nonempty `statements` array | `mode` (`scoped`), `destination` (task destination) |
+| Scoped `request_access` | `task_id`, `seconds`, `justification`, `evidence`, `region`, and either one inline statement or a nonempty `statements` array | `mode` (`scoped`), `destination` (task destination). Without statements and `mode`, the request asks for the whole task scope. |
 | Full `request_access` | `task_id`, `mode` (`full`), `seconds`, `justification`, `evidence` | None. Process delivery only. No region restriction beyond the AWS parent. |
 | `get_task`, `list_grants` | `task_id` | None |
 | `get_request` | `request_id` | None |
@@ -952,6 +952,15 @@ For `s3:ListBucket` and `s3:ListBucketVersions`, enforce the [prefix condition](
 The [S3 action table](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html) omits that condition for `s3:ListBucketMultipartUploads`.
 Reject a prefix for that action. Check the whole bucket against read protections and show that reach before approval.
 
+### Folder listings
+
+A listing with `"delimiter": "/"` shows one folder level: the folder names and the object names at that level.
+Without `prefix`, the level is the bucket root. With `prefix`, the level is that folder.
+Enforce it at each layer. `s3:delimiter` must equal `/`.
+For a folder, `s3:prefix` must equal the prefix. For the bucket root, allow only an absent or empty `s3:prefix`.
+A folder listing covers only the same level. A recursive listing of a parent folder covers it.
+Name the level in the approval, for example "one level at the bucket root".
+
 Do not ask for bucket region or encryption attestations. Bind requests to the approved endpoint region and let AWS check access.
 Do not probe with parent credentials. An object ARN alone cannot establish encryption or the key in use.
 For [SSE-KMS reads](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html), request any necessary KMS permissions in the same grant as `s3:GetObject`.
@@ -1044,6 +1053,13 @@ Use `task` or `grant` for `kind`. Include only the additional fields for the cur
 | `accepted` for a task | `result` with `task_id` and `deadline` |
 | `accepted` for a grant | `result` with `grant_id`, `mode`, and `expires`. Include `profile` only for process delivery. |
 | `denied`, `cancelled`, `expired` | `error` with a stable code. Include `blocking` for denied or cancelled scoped grants. |
+
+An `accepted` or `denied` decision also has `decided_by`: `you`, `rule`, `preapproval`, `reviewer` or `existing grant`.
+Agent clients replace `profile` with `run`, the command prefix for that grant.
+If some statements are not valid, one `invalid_request` or `unsupported_scope` reply names each of them by index.
+
+A grant request without statements copies the task scope. Each task statement must be valid in a grant.
+If a statement has a wildcard resource, reject the request and name that statement.
 
 The broker starts a valid proposal as `pending`. Without an eligible channel, it returns `cancelled` with `owner_offline`.
 An MCP tool can return the final decision directly after an in-client form.

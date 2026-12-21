@@ -128,6 +128,21 @@ class Grant:
         return resp
 
 
+def whole_task(data, task, policy):
+    """A grant request without permissions asks for the task's whole scope."""
+    for i, bound in enumerate(task.bounds):
+        try:
+            Statement.parse(bound.wire(), policy.account, grant=True)
+        except Error as e:
+            raise Error(
+                "unsupported_scope",
+                f"task statement {i} cannot be granted as a whole ({e.detail or e}); "
+                'send "statements" with exact resources',
+            ) from None
+    statements = [b.wire() for b in task.bounds]
+    return {**data, "statements": statements, "region": statements[0]["region"]}
+
+
 class Broker:
     def __init__(self, path):
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
@@ -213,6 +228,8 @@ class Broker:
             "denied" if code in ("denied", "unsupported_scope", "limit_exhausted") else "cancelled"
         )
         r = {"request_id": rid, "kind": c["op"], "status": status, "error": code}
+        if status == "denied" and c.get("by"):
+            r["decided_by"] = c["by"]
         if "blocking" in c:
             r["blocking"] = c["blocking"]
         self.requests[rid] = r
@@ -408,6 +425,7 @@ class Broker:
             self.reject(rid, "not_connected")
             return
         copies = [k for k, v in self.pending.items() if v.get("parent") == rid]
+        c["by"] = "you"
         if not allow:
             for k in [rid, *copies]:
                 self.reject(k, "denied")
@@ -489,6 +507,7 @@ class Broker:
             "request_id": rid,
             "kind": c["op"],
             "status": "accepted",
+            "decided_by": c.get("by", "you"),
             "result": result,
         }
 
@@ -608,6 +627,8 @@ class Broker:
             document(sts, self.policy.home)
             document(sts)
         decision = strictest(["allow", *(e["decision"] for e in c.get("blocking", []))])
+        # Who decides when the owner is not asked: a policy rule or an earlier preapproval.
+        c["by"] = "preapproval" if window else "rule"
         require(decision != "deny", "denied")
         c["binding"] = (
             task.id,
@@ -622,7 +643,9 @@ class Broker:
         for g in self.grants.values():
             if g.binding == c["binding"]:
                 self.log("reuse", task.id, grant_id=g.id)
-                self.requests[rid].update(status="accepted", result=g.result())
+                self.requests[rid].update(
+                    status="accepted", decided_by="existing grant", result=g.result()
+                )
                 del self.pending[rid]
                 self.requests[rid].pop("expires")
                 self.requests[rid].pop("blocking", None)
@@ -694,6 +717,8 @@ class Broker:
             self.expire()
             if rid not in self.pending:
                 return
+            if decision in ("allow", "deny"):
+                c["by"] = "reviewer"
             if decision == "deny" or history != task.used:
                 self.reject(rid, "denied")
             elif decision == "ask":
@@ -1117,6 +1142,8 @@ class Broker:
                 return self.create(data, peer, client)
             if op == "request_access":
                 task = self.active(data["task_id"])
+                if not {"statements", "actions", "mode"} & data.keys():
+                    data = whole_task(data, task, self.policy)
                 if task.destination == "model":
                     sts = grant_input(data, self.policy, task.destination)
                     require(len(sts) == 1 and len(sts[0].resources) == 1, "unsupported_scope")

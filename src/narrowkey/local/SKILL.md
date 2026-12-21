@@ -16,6 +16,8 @@ If it returns `login_required`, ask the user to run `narrowkey login`.
 1. Send the user's goal and a finite scope to `create_task`.
    Use a named set or statements with one IAM action, endpoint region and resource list each.
    Use `["*"]` as the resource list for an action without resource ARNs, such as `s3:ListAllMyBuckets`.
+   To find your way in a bucket, list one folder level with `s3:ListBucket`, the bucket ARN and `"delimiter": "/"`.
+   Leave out `prefix` for the bucket root, or give a folder such as `"events/"`. Then run `aws s3 ls s3://BUCKET/FOLDER/`.
    For example, pipe this proposal into `narrowkey propose`.
 
    ```json
@@ -34,6 +36,8 @@ If it returns `login_required`, ask the user to run `narrowkey login`.
 
    For several permissions use a statements array. Include the region on each entry.
    The top-level region sets the default.
+   To use the whole task scope, send only `task_id`, `seconds`, `justification` and `evidence`.
+   A reply names who decided in `decided_by`. An error lists every invalid statement by index.
 
 4. Run the AWS command after the `run` prefix in the grant reply, for example `RUN aws s3 ls s3://bucket/path/`.
    An SDK program also works there. The grant has no AWS profile that works outside this command.

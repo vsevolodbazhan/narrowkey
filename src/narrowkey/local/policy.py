@@ -3,7 +3,7 @@
 import re
 from dataclasses import replace
 
-from .iam import DECISIONS, Statement, regions
+from .iam import DECISIONS, parse_all, regions
 from .schema import checked, fields, number, require, seconds, strings
 
 
@@ -90,7 +90,7 @@ class Policy:
         else:
             fields(scope, "statements")
             require(isinstance(scope["statements"], list))
-            result = tuple(Statement.parse(s, self.account) for s in scope["statements"])
+            result = parse_all(scope["statements"], self.account)
         require(result and len(result) == len(set(result)), detail="duplicate or empty scope")
         other = sorted({s.region for s in result if regions()[s.region] != self.partition})
         require(not other, detail=f"region {', '.join(other)} belongs to another AWS partition")
@@ -134,7 +134,7 @@ def grant_input(data, policy, destination):
     fields(
         data,
         base,
-        "mode destination region statements actions resources prefix generated_resources",
+        "mode destination region statements actions resources prefix delimiter generated_resources",
     )
     number(data["seconds"], 300)
     require(all(isinstance(data[k], str) for k in ["task_id", "justification", "evidence"]))
@@ -152,6 +152,6 @@ def grant_input(data, policy, destination):
         require(isinstance(raw, list))
     else:
         raw = [{k: v for k, v in data.items() if k not in (*base.split(), "mode", "destination")}]
-    result = tuple(Statement.parse(x, policy.account, grant=True) for x in raw)
+    result = parse_all(raw, policy.account, grant=True)
     require(len(set(result)) == len(result) and data["region"] in {s.region for s in result})
     return result

@@ -50,6 +50,10 @@ def human(action):
     return literal(" ".join([words[0], *(w if w.isupper() else w.lower() for w in words[1:])]))
 
 
+def action_name(st):
+    return "List folders" if st.get("delimiter") else human(st["actions"][0])
+
+
 def duration(seconds):
     return f"{seconds} seconds" if seconds < 120 else f"{seconds // 60} minutes"
 
@@ -58,7 +62,10 @@ def access(st):
     targets = [*st.get("resources", []), *st.get("generated_resources", [])]
     shown = [("all resources" if arn == "*" else literal(arn)) for arn in targets or ["*"]]
     text = f"{literal(st['actions'][0])}, {', '.join(shown)}, {literal(st['region'])}"
-    if st.get("prefix"):
+    if st.get("delimiter"):
+        where = f"in {literal(st['prefix'])}" if st.get("prefix") else "at the bucket root"
+        text += f", one level {where}"
+    elif st.get("prefix"):
         text += f", prefix {literal(st['prefix'])}"
     return text
 
@@ -123,10 +130,10 @@ def describe(message, inline=False):
         statements = request.get("statements", [request])
         blocked = {it["index"] for it in message.get("blocking", [])}
         if len(statements) == 1:
-            headline = human(statements[0]["actions"][0])
+            headline = action_name(statements[0])
             scope(statements)
         else:
-            names = list(dict.fromkeys(human(st["actions"][0]) for st in statements))
+            names = list(dict.fromkeys(action_name(st) for st in statements))
             # Clients that fold the form show only the headline: name the actions there.
             headline = ", ".join(names) if inline else f"{len(statements)} permissions"
             for label, wanted in (("Needs approval", True), ("Already allowed", False)):
