@@ -31,7 +31,7 @@ Use `uv run --locked narrowkey status` to check the service.
 Setup connects each agent that you select. A connected agent shows each Narrowkey decision in the conversation.
 Select **Approve** or **Deny**. The agent continues after your decision.
 
-For T3 Code or Claude Desktop, add the MCP server command that setup shows, for example `narrowkey mcp --client t3-code`.
+For T3 Code, add the MCP server command that setup shows, for example `narrowkey mcp --client t3-code`.
 Use `narrowkey setup --agents t3-code` to see the command again. The active provider must support MCP forms.
 
 Other requests go to a terminal. These are CLI requests, clients without forms, unlocks and catalog updates.

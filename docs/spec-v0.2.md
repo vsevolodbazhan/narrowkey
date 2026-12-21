@@ -204,8 +204,8 @@ Agent integrations
   [x] Claude Code
   [ ] Gemini CLI
   [ ] OpenCode
-  [ ] T3 Code (manual)
-  [ ] Claude Desktop (manual)
+  [ ] Claude Desktop
+  [ ] T3 Code
 
 Codex        ~/.codex/config.toml, ~/.agents/skills/narrowkey
 Claude Code  ~/.claude.json, ~/.claude/skills/narrowkey
@@ -229,7 +229,9 @@ Ask an agent to do something on AWS. You approve in the conversation.
    AI review states which data goes to OpenRouter, then asks for a model ID and a key. Custom rules ask for a policy file.
    Allow requests only in the home region. A rerun or a policy file can add regions.
 6. Detect agent hosts and select the installed hosts. List the files to change and ask one time. Keep unrelated settings.
-   Record each selected agent as a [connected client](#approval-channels). For a manual host, show the command to add.
+   Record each selected agent as a [connected client](#approval-channels).
+   Edit only documented settings files. Keep comments in files that allow them.
+   For a host without such a file, such as T3 Code, show the command to add.
 7. Test a connection, list the tools, and check a denied sample request without calling AWS. Report failures per target.
 
 Show each answer in the transcript after the user selects it. Show technical details only in `narrowkey doctor` or on errors.

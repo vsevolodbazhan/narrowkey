@@ -135,7 +135,7 @@ def wait_ready(build=None, seconds=20.0):
     log = STATE / "broker.log"
     lines = log.read_text(errors="replace").strip().splitlines() if log.is_file() else []
     if lines:
-        typer.secho(f"  {lines[-1][:200]}", fg="red", err=True)
+        ui.error(lines[-1][:200])
     raise Error("service_unavailable")
 
 
@@ -216,7 +216,7 @@ def overview(info, policy):
     ui.row("Access", "Locked. Run narrowkey resume --all." if info.get("locked") else "Open")
     ui.row("Terminal", "narrowkey approve is open" if info.get("owner") else "Not open")
     if info.get("build") != BUILD:
-        typer.secho("  A newer version is installed. Run narrowkey setup to restart.", fg="yellow")
+        ui.warn("A newer version is installed. Run narrowkey setup to restart.")
 
 
 def choose_profile():
@@ -243,28 +243,36 @@ def agents(current, agent=None):
         )
         selected = [names[i] for i in picks]
     plans = {}
-    for name in selected:
-        if name not in TARGETS:
-            continue
+    for name in [n for n in selected if n in TARGETS]:
         try:
             plans[name] = integrations.plan(name)
-        except Error, ValueError, OSError, TypeError:
-            typer.echo(f"  Skipped {LABELS[name]}. Check its configuration file.")
+        except (Error, ValueError, OSError, TypeError) as exc:
+            ui.warn(f"Skipped {LABELS[name]}: {skip_reason(name, exc)}.")
+            selected.remove(name)
     plans = {n: c for n, c in plans.items() if c}
     if plans:
         typer.echo()
         for name, changes in plans.items():
             ui.row(LABELS[name], ", ".join(integrations.short(p) for p in changes))
-        if not typer.confirm("  Apply?", default=True):
+        if not ui.confirm("Apply?", default=True):
             return current, {}
     for name, changes in plans.items():
         try:
             integrations.install(name, changes)
         except Error, ValueError, OSError, TypeError:
-            typer.echo(f"  Could not configure {LABELS[name]}. Check its settings.")
+            ui.warn(f"Could not configure {LABELS[name]}. Its settings changed during setup.")
             selected.remove(name)
     owner("clients", names=selected)
     return selected, plans
+
+
+def skip_reason(name, exc):
+    path = integrations.short(integrations.paths(name)[0])
+    return {
+        "unreadable": f"{path} could not be read",
+        "edit_by_hand": f"{path} already has an mcp section. Add narrowkey there by hand",
+        "symlink": f"{path} is a symbolic link",
+    }.get(str(exc), f"{path} could not be read")
 
 
 def connected(selected, plans):
@@ -272,13 +280,13 @@ def connected(selected, plans):
         ui.done(f"{LABELS[name]} connected")
     for name in selected:
         if name in MANUAL:
-            ui.row(LABELS[name], "Add an MCP server with the command:")
+            ui.row(LABELS[name], f"Add this MCP server in {LABELS[name]} settings:")
             ui.row("", integrations.manual_command(name))
     if plans:
         try:
             integrations.check()
         except Error, OSError:
-            typer.secho("  Could not reach the Narrowkey tools. Run narrowkey doctor.", fg="yellow")
+            ui.warn("Could not reach the Narrowkey tools. Run narrowkey doctor.")
         names = [LABELS[n] for n in plans if n in TARGETS]
         joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
         typer.echo(f"  Restart {joined} to load Narrowkey.")
@@ -349,9 +357,7 @@ def setup(agent, skip):
             summary(saved, info["home"], policy, info.get("clients"))
             shown = True
         typer.echo()
-        if not typer.confirm(
-            "  Restart Narrowkey to use the new version? Active tasks end.", default=True
-        ):
+        if not ui.confirm("Restart Narrowkey to use the new version? Active tasks end.", True):
             raise Error("restart_declined")
         info = restart()
         ui.done("Narrowkey restarted")

@@ -72,7 +72,7 @@ def region_choice():
         if value in regions():
             ui.done(value)
             return value
-        typer.secho("  Enter an AWS region such as ap-south-1.", fg="yellow")
+        ui.warn("Enter an AWS region such as ap-south-1.")
 
 
 def reviewer_key():
@@ -93,7 +93,7 @@ def policy_file(account, home):
             reason = (
                 "It must match this account and region." if str(exc) == "identity_mismatch" else ""
             )
-            typer.secho(f"  Could not use that file. {reason}".rstrip(), fg="yellow")
+            ui.warn(f"Could not use that file. {reason}".rstrip())
 
 
 def proposal(account, home):

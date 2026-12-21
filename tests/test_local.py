@@ -609,7 +609,7 @@ def test_setup_integrations(monkeypatch, tmp_path, name):
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(targets, "STATE", tmp_path / "state")
-    folder, settings, _, _ = targets.TARGETS[name]
+    folder, settings = targets.TARGETS[name].skills, targets.TARGETS[name].settings
     path = tmp_path / settings
     path.parent.mkdir(parents=True, exist_ok=True)
     original = b'custom = "keep"\n' if name == "codex" else b'{"custom":"keep"}'

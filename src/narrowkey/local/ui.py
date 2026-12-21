@@ -42,6 +42,34 @@ def row(label, value):
     typer.echo(typer.style(f"  {label:<18}", dim=True) + str(value))
 
 
+YES = {"y", "yes", "н", "да"}  # н and т are y and n on a Russian keyboard layout
+NO = {"n", "no", "т", "нет"}
+
+
+def warn(text):
+    typer.echo(typer.style("  ! ", fg="yellow", bold=True) + typer.style(text, fg="yellow"))
+
+
+def error(text):
+    typer.echo(typer.style("  ✗ ", fg="red", bold=True) + typer.style(text, fg="red"), err=True)
+
+
+def confirm(question, default=False):
+    hint = "[Y/n]" if default else "[y/N]"
+    while True:
+        answer = typer.prompt(
+            f"  {question} {hint}", default="", show_default=False, prompt_suffix=" "
+        )
+        answer = answer.strip().lower()
+        if not answer:
+            return default
+        if answer in YES:
+            return True
+        if answer in NO:
+            return False
+        warn("Type y or n.")
+
+
 def erase(lines):
     if sys.stdout.isatty():
         typer.echo(f"\033[{lines}A\033[J", nl=False, color=True)

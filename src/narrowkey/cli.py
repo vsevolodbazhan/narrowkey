@@ -12,7 +12,7 @@ import typer
 from typer.core import TyperCommand
 
 from narrowkey import __version__
-from narrowkey.local import client, integrations, setup, transport, wizard
+from narrowkey.local import client, integrations, setup, transport, ui, wizard
 from narrowkey.local.broker import TRUST_NOTE
 from narrowkey.local.schema import Error, parse, require
 from narrowkey.local.transport import rpc
@@ -247,7 +247,7 @@ def apply_policy(text):
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         show(rpc("policy_apply", candidate=text))
         return
-    if not typer.confirm("Apply this policy? New rules close tasks they no longer cover."):
+    if not ui.confirm("Apply this policy? New rules close tasks they no longer cover."):
         raise typer.Exit(1)
     key = None
     if "reviewer" in parse(text, True) and not rpc("status").get("reviewer_key"):
@@ -305,7 +305,8 @@ def friendly(fn, *args):
     try:
         return fn(*args)
     except typer.Abort, KeyboardInterrupt, EOFError:
-        typer.secho("\n  Cancelled.", fg="yellow", err=True)
+        typer.echo()
+        ui.warn("Cancelled.")
         raise typer.Exit(130) from None
     except typer.Exit:
         raise
@@ -315,7 +316,7 @@ def friendly(fn, *args):
         message = "Could not reach Narrowkey. Run narrowkey doctor for details."
     except Exception as exc:
         message = f"Something went wrong ({type(exc).__name__}). Run narrowkey doctor."
-    typer.secho(f"  {message}", fg="red", err=True)
+    ui.error(message)
     raise typer.Exit(1)
 
 
@@ -346,12 +347,13 @@ def uninstall():
 
     def run():
         setup.interactive()
-        if not typer.confirm("Stop Narrowkey and remove its agent integrations?"):
+        if not ui.confirm("Stop Narrowkey and remove its agent integrations?"):
             raise typer.Exit(1)
         with contextlib.suppress(OSError):
             transport.owner("uninstall")
-        integrations.remove()
+        for path in integrations.remove():
+            ui.warn(f"Kept {integrations.short(path)} because it changed after setup.")
         setup.unregister()
-        typer.secho("  ✓ Narrowkey stopped and removed. Audit history is kept.", fg="green")
+        ui.done("Narrowkey stopped and removed. Audit history is kept.")
 
     friendly(run)

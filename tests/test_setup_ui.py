@@ -83,16 +83,13 @@ def run(*args, input=""):
 def test_first_run_transcript(broker, monkeypatch, tmp_path):
     (tmp_path / "home/.codex").mkdir(parents=True)
     (tmp_path / "home/.codex/config.toml").write_text('model = "x"\n')
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: None)
+    monkeypatch.setattr(integrations, "installed", lambda name: name == "codex")
     keys(
         monkeypatch,
         ENTER,  # profile narrowkey
         ENTER,  # region us-east-1
         ENTER,  # ask me each time
-        DOWN,  # agents: Codex is preselected, also select T3 Code
-        DOWN,
-        DOWN,
-        DOWN,
+        *[DOWN] * 5,  # agents: Codex is preselected, also select T3 Code
         SPACE,
         ENTER,
     )
@@ -112,11 +109,12 @@ def test_first_run_transcript(broker, monkeypatch, tmp_path):
         "How should Narrowkey decide requests?",
         "✓ Ask me each time",
         "Agent integrations",
-        "✓ Codex, T3 Code (manual)",
+        "✓ Codex, T3 Code",
         "~/.codex/config.toml, ~/.agents/skills/narrowkey/SKILL.md",
         "Apply? [Y/n]",
         "✓ Narrowkey starts when you sign in",
         "✓ Codex connected",
+        "Add this MCP server in T3 Code settings:",
         "mcp --client t3-code",
         "Setup complete",
         "You approve in the conversation.",
@@ -418,3 +416,71 @@ def test_status_in_terminal(broker, monkeypatch):
     for text in ("AWS account       123456789012", "Signed in         Yes", "Terminal"):
         assert text in out
     assert "{" not in out
+
+
+def test_confirm_accepts_russian_layout_and_warns_in_place(monkeypatch, capsys):
+    answers = iter(["\u041d", "maybe", "\u0442"])  # Cyrillic y and n keys on a Russian layout
+    monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: next(answers))
+    assert ui.confirm("Apply?", default=False) is True
+    capsys.readouterr()
+    assert ui.confirm("Apply?", default=True) is False
+    assert ANSI.sub("", capsys.readouterr().out) == "  ! Type y or n.\n"
+
+
+OPENCODE = """{
+  // keep this comment
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {"openrouter": {"type": "api"}},
+}
+"""
+
+
+def test_opencode_jsonc_keeps_comments(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(integrations, "STATE", tmp_path / "state")
+    settings = tmp_path / ".config/opencode/opencode.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(OPENCODE)
+    integrations.install("opencode", integrations.plan("opencode"))
+    text = settings.read_text()
+    assert "// keep this comment" in text
+    parsed = json.loads(integrations.plain(text))
+    assert parsed["mcp"]["narrowkey"]["command"][-2:] == ["--client", "opencode"]
+    assert integrations.plan("opencode") == {}
+    assert integrations.remove() == []
+    assert settings.read_text() == OPENCODE
+
+
+def test_opencode_with_mcp_section_is_skipped_with_reason(broker, monkeypatch, tmp_path):
+    settings = tmp_path / "home/.config/opencode/opencode.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{\n  // mine\n  "mcp": {"other": {}},\n}\n')
+    monkeypatch.setattr(integrations, "installed", lambda name: name == "opencode")
+    keys(monkeypatch, ENTER, ENTER, ENTER, ENTER)
+    result, out = run()
+    assert result.exit_code == 0, out
+    assert "! Skipped OpenCode: ~/.config/opencode/opencode.json already has an mcp section." in out
+    assert "opencode" not in broker.trusted()
+
+
+def test_uninstall_removes_entry_after_other_edits(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(integrations, "STATE", tmp_path / "state")
+    settings = tmp_path / ".claude.json"
+    integrations.install("claude-code", integrations.plan("claude-code"))
+    data = json.loads(settings.read_text())
+    data["numStartups"] = 7  # Claude Code rewrites this file all the time
+    settings.write_text(json.dumps(data))
+    assert integrations.remove() == []
+    assert json.loads(settings.read_text()) == {"mcpServers": {}, "numStartups": 7}
+
+
+def test_claude_desktop_is_configured_automatically(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(integrations, "STATE", tmp_path / "state")
+    changes = integrations.plan("claude-desktop")
+    (path,) = changes
+    assert path.name == "claude_desktop_config.json"
+    integrations.install("claude-desktop", changes)
+    entry = json.loads(path.read_text())["mcpServers"]["narrowkey"]
+    assert entry["args"][-2:] == ["--client", "claude-desktop"]
