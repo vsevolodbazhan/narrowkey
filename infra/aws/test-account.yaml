@@ -6,8 +6,11 @@ Description: >-
 Parameters:
   GitHubRepository:
     Type: String
-    Default: vsevolodbazhan/narrowkey
-    AllowedPattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+    Default: vsevolodbazhan@30223372/narrowkey@1505093114
+    AllowedPattern: "^[A-Za-z0-9_.-]+@[0-9]+/[A-Za-z0-9_.-]+@[0-9]+$"
+    Description: >-
+      Owner and repository with their immutable IDs, as GitHub writes them in the OIDC
+      sub claim. A renamed or recreated repository with the same name cannot match.
   GitHubEnvironment:
     Type: String
     Default: aws

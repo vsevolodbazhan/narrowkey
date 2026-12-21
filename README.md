@@ -44,7 +44,7 @@ NARROWKEY_AWS_BUCKET=narrowkey-test-<account>-<region> uv run pytest -m aws -v
 
 The profile is the parent identity and needs temporary credentials, for example from `aws login` or `aws sso login`. It must be allowed everything the tests expect grants to be denied, so each denial proves the scoping. Without these variables the tests are skipped.
 
-In CI, the `aws` job runs after the checks on pushes to `main` and on manual runs. It assumes the stack's CI role with a GitHub OIDC token, and only from the `aws` environment, which deploys only from `main`. Set the environment variables `AWS_ROLE_ARN`, `AWS_REGION` and `AWS_TEST_BUCKET` from the stack outputs.
+In CI, the `aws` job runs after the checks on pushes to `main` and on manual runs. It assumes the stack's CI role with a GitHub OIDC token, and only from the `aws` environment, which deploys only from `main`. Set the environment variables `AWS_ROLE_ARN`, `AWS_REGION` and `AWS_TEST_BUCKET` from the stack outputs. For a fork, set the stack's `GitHubRepository` parameter to `owner@ownerId/repo@repoId`, the form GitHub uses in the OIDC `sub` claim.
 
 ## Configure a trusted host
 
