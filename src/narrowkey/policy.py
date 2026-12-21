@@ -10,7 +10,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    StrictBool,
     StrictInt,
     model_validator,
 )
@@ -113,14 +112,6 @@ class Policy(Model):
     local: LocalPolicy
     rules: tuple[Rule, ...]
     reviewer_model: Text | None = None
-    trail_profile: Text | None = None
-    # Keep existing event declarations valid without requiring either one.
-    sts_management_events: StrictBool | None = None
-    s3_data_events: StrictBool | None = None
-
-    @property
-    def can_reconcile(self) -> bool:
-        return self.trail_profile is not None and self.sts_management_events is not False
 
 
 def covered(scopes: tuple[Scope, ...], scope: Scope) -> bool:

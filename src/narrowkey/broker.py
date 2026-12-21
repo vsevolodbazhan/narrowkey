@@ -7,12 +7,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Literal
 
-from botocore.exceptions import (
-    ClientError,
-    ConnectionClosedError,
-    ConnectTimeoutError,
-    ReadTimeoutError,
-)
+from botocore.exceptions import ClientError
 
 from narrowkey.aws import Session, derive, now
 from narrowkey.policy import (
@@ -54,14 +49,6 @@ class Verdict(Model):
 
 
 type Judge = Callable[[Review], Verdict]
-
-
-class Event(Model):
-    description: str
-    issuer: str
-    arn: str
-    failed: bool
-    key: str | None = None
 
 
 def register(store: Store, task: Task, policy: Policy, clock=now) -> None:
@@ -112,7 +99,6 @@ class Broker:
         *,
         reviewer: Judge | None = None,
         ask: Judge | None = None,
-        recover: Callable[[Task, str], None] | None = None,
         clock=now,
     ):
         self.store = store
@@ -123,7 +109,6 @@ class Broker:
         self.login = login
         self.reviewer = reviewer
         self.ask = ask
-        self.recover = recover
         self.clock = clock
         self.local: Session | None = None
         self.parent: Session | None = None
@@ -167,17 +152,7 @@ class Broker:
     def issue(self, request: Request) -> Session:
         try:
             return self._issue(request)
-        except Exception as exc:
-            if self.recover and isinstance(
-                exc, (ReadTimeoutError, ConnectTimeoutError, ConnectionClosedError, TimeoutError)
-            ):
-                # Outside the issuance lock. Recovery never delivers credentials or retries STS.
-                try:
-                    self.recover(self.task, self.region)
-                except Exception:
-                    logging.getLogger(__name__).warning(
-                        "reconciliation failed task=%s", self.task.id
-                    )
+        except Exception:
             logging.getLogger(__name__).warning(
                 "denied task=%s scope=%s", self.task.id, request.scope.model_dump_json()
             )
@@ -272,17 +247,3 @@ class Broker:
         if session.expires <= self.clock():
             raise Denied
         return session
-
-
-def reconcile(store: Store, task: Task, events: list[Event], at: datetime) -> None:
-    with store.issuing(task):
-        pending = {
-            a.description: a for a in store.history(task, at) if a.status in ("pending", "unknown")
-        }
-        for event in events:
-            attempt = pending.get(event.description)
-            if attempt and event.arn == task.user and event.issuer == attempt.issuer:
-                if event.failed and not event.key:
-                    store.resolve(attempt, None)
-                elif not event.failed and event.key:
-                    store.resolve(attempt, event.key)

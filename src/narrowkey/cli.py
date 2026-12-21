@@ -5,7 +5,7 @@ from typing import Annotated
 import typer
 
 from narrowkey import __version__, broker
-from narrowkey.adapters import approve, review_model, sync_events
+from narrowkey.adapters import approve, review_model
 from narrowkey.aws import now
 from narrowkey.login import restricted_login
 from narrowkey.policy import Policy, Task
@@ -48,19 +48,10 @@ def close(task_id: str, home: Home = DEFAULT) -> None:
 
 
 @app.command()
-def audit(task_id: str, home: Home = DEFAULT, reconcile: bool = False) -> None:
-    """Show attempts as JSON lines. Optionally resolve unknown results from CloudTrail."""
+def audit(task_id: str, home: Home = DEFAULT) -> None:
+    """Show grant attempts as JSON lines."""
     store = Store(home)
-    task, region = store.task(task_id)
-    if reconcile:
-        current = policy(home)
-        if not current.can_reconcile:
-            raise typer.BadParameter(
-                "CloudTrail is disabled. Set trail_profile and omit any false "
-                "sts_management_events flag, or run audit without --reconcile.",
-                param_hint="--reconcile",
-            )
-        sync_events(store, task, region, current, now)
+    task, _ = store.task(task_id)
     for attempt in store.history(task, now()):
         typer.echo(attempt.model_dump_json())
 
@@ -77,7 +68,6 @@ def serve(task_id: str, agent: str, home: Home = DEFAULT) -> None:
         lambda local: restricted_login(home / "policy.json", local),
         reviewer=lambda review: review_model(review, policy(home).reviewer_model),
         ask=approve,
-        recover=lambda task, region: sync_events(store, task, region, policy(home), now),
     )
     server(bound).run()
 

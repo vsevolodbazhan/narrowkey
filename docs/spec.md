@@ -26,7 +26,7 @@ Bind each one-use approval to the user, agent, task and a digest of the final po
 
 Optional task limits count grants and distinct targets, including expired grants. A target is the bucket, kind (object or prefix) and literal path, regardless of action. Listing and reading the same prefix separately consume two grants but one target. Renewals consume another grant. Neither limit bounds bytes or objects read.
 
-Reserve capacity and consume approval atomically before each agent credential request. Give each STS attempt a unique ID. Count confirmed success once and release capacity on confirmed failure. On timeout, keep capacity reserved for the requested duration. After expiry, count unresolved attempts against both grant and distinct-target limits across restarts unless later proven failed. Missing events, unavailable lookups and disabled reconciliation never release capacity. Never retry under the same approval.
+Reserve capacity and consume approval atomically before each agent credential request. Give each STS attempt a unique ID. Count confirmed success once and release capacity on confirmed failure. On timeout, keep capacity reserved for the requested duration. After expiry, count the unresolved attempt against both grant and distinct-target limits, across restarts. Never retry under the same approval.
 
 ## AWS enforcement
 
@@ -54,10 +54,7 @@ Sandbox the agent without inherited credentials, profiles, SSO caches, web ident
 
 Always keep a durable local audit log. Set `ScopedSessionDescription=task:<id>:grant:<n>` on stage 3 using a unique attempt number per task (256 characters maximum). Record the attempt ID, decision, scope, expiry, outcome and issued access key ID when known. Never log secrets or tokens.
 
-CloudTrail is optional. Registration, issuance and local audit work without CloudTrail permissions or logging attestations.
-
-- **Timeout recovery.** Configure `trail_profile` to look up STS management events on timeout or on demand with `audit --reconcile`. Match `GetScopedCredentials` by description and issuing identity. Without a profile, or with `sts_management_events` explicitly false, make no CloudTrail calls and report that manual reconciliation is unavailable.
-- **Object reads.** Operators can independently enable [S3 data events](https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-cloudtrail-logging-for-s3.html) to correlate reads with grants by access key ID. Issuance and timeout recovery do not require S3 data events.
+The MVP does not use CloudTrail. Registration, issuance and audit need no CloudTrail permissions.
 
 Close the task immediately in an emergency. For compromised credentials, use the appropriate procedure.
 
@@ -68,13 +65,12 @@ Close the task immediately in an emergency. For compromised credentials, use the
 
 ### Mocked tests
 
-The MVP runs without an AWS account. Stub STS with botocore's `Stubber`, which validates every request against the AWS API model. Replace the reviewer and CloudTrail with fakes. Here, "cannot" means the broker denies the request or the generated policy excludes the access. These tests prove the broker never requests more than it should. They do not prove AWS enforces it.
+The MVP runs without an AWS account. Stub STS with botocore's `Stubber`, which validates every request against the AWS API model. Replace the reviewer with a fake. Here, "cannot" means the broker denies the request or the generated policy excludes the access. These tests prove the broker never requests more than it should. They do not prove AWS enforces it.
 
 - **Discovery.** Start without credentials. Verify the manifest grant cannot list or read siblings and the listing grant cannot read. Reject out-of-task paths cited in logs and inputs such as `run-*/` and `run-?/`. Denying reads of `P/secret/` blocks reading and listing `P/`. Changing the child rule to `ask` requires approval for the parent listing.
 - **Independent grants.** A read grant for `run-4/` covers its objects but excludes `run-42/`. Issuing separate credentials for `run-4/manifest.json` requires a fresh decision. Those credentials cannot read siblings.
 - **Cumulative access.** With one grant left, issue at most one of two simultaneous requests. Separate list, read and renewal grants for one prefix count as three grants and one target even after expiry. Its manifest object counts as a second target.
-- **Local audit.** Omit all CloudTrail settings. Register a task, issue a grant and inspect the audit log without CloudTrail calls. Verify a timed-out attempt remains charged after expiry and restart.
-- **Optional reconciliation.** With a lookup profile, simulate a timeout followed by success, failure or no event. Verify only confirmed failure frees capacity. Duplicate or late events must not double-count an attempt.
+- **Local audit.** Register a task, issue a grant and inspect the audit log. Verify a timed-out attempt remains charged after expiry and restart, and is never retried.
 - **Broker.** Reject deletes even with reviewer approval. Deny malformed paths, unmatched rules, missing verdicts, altered policies, replayed approvals, exhausted layers and renewals after closure or deadline. Verify sandbox isolation.
 - **Duration.** Verify all three expiry limits. With 90 seconds left on the task, a 300-second approval permits at most 90 seconds. Reject any `DurationSeconds` above the maximum for that approval. Test renewal with a new approval.
 - **Refresh.** With 3 seconds left on a parent and 300 seconds approved and available on the task, refresh before issuing. Test expired parents too. Refresh must apply tighter policy, never widen scope or reset counters, and preserve the deadline. Failure, closure or expiry blocks issuance.
@@ -86,6 +82,5 @@ The MVP runs without an AWS account. Stub STS with botocore's `Stubber`, which v
 Run later in CI against an isolated test account. Until they pass, AWS enforcement is unverified, so do not rely on Narrowkey to protect production data.
 
 - **AWS test bucket.** List and read `events/2026-12-20/`. Verify AWS denies sibling reads, root or partial-prefix listing, writes, copies, deletes, bucket changes, role assumption and further scoping. Verify expiry within 300 seconds.
-- **Optional CloudTrail audit.** When S3 data events are enabled, match the read event to the task by access key ID.
 - **Deletion.** In an isolated account, allow deletion in the parent session and stage 3 policy. Require `AccessDenied` for deleting a disposable object and a separate empty bucket. Repeat the object test with each same-account bucket grant to `s3:DeleteObject` separately. Use the assumed-role session ARN, then [`Principal: "*"` with `aws:PrincipalArn`](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html) restricted to the test role ARN. Require `AccessDenied` in both cases.
 - **Revocation.** In an isolated member account, confirm a disposable Identity Center user's issued credentials still work after portal sign-out. Apply the emergency procedure. After propagation, verify both parent and scoped credentials lose access before expiry.

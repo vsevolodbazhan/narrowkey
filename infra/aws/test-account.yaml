@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Narrowkey live AWS tests: an SSE-S3 test bucket, S3 data event logging,
-  a GitHub Actions role and a monthly budget alert. Holds no real data.
+  Narrowkey live AWS tests: an SSE-S3 test bucket, a GitHub Actions role
+  and a monthly budget alert. Holds no real data.
 
 Parameters:
   GitHubRepository:
@@ -64,89 +64,6 @@ Resources:
             Condition:
               Bool:
                 aws:SecureTransport: "false"
-
-  TrailBucket:
-    Type: AWS::S3::Bucket
-    Properties:
-      BucketName: !Sub narrowkey-trail-${AWS::AccountId}-${AWS::Region}
-      BucketEncryption:
-        ServerSideEncryptionConfiguration:
-          - ServerSideEncryptionByDefault:
-              SSEAlgorithm: AES256
-      OwnershipControls:
-        Rules:
-          - ObjectOwnership: BucketOwnerEnforced
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        BlockPublicPolicy: true
-        IgnorePublicAcls: true
-        RestrictPublicBuckets: true
-      LifecycleConfiguration:
-        Rules:
-          - Id: expire-logs
-            Status: Enabled
-            ExpirationInDays: 30
-
-  TrailBucketPolicy:
-    Type: AWS::S3::BucketPolicy
-    Properties:
-      Bucket: !Ref TrailBucket
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Sid: DenyInsecureTransport
-            Effect: Deny
-            Principal: "*"
-            Action: s3:*
-            Resource:
-              - !GetAtt TrailBucket.Arn
-              - !Sub ${TrailBucket.Arn}/*
-            Condition:
-              Bool:
-                aws:SecureTransport: "false"
-          - Sid: CloudTrailAclCheck
-            Effect: Allow
-            Principal:
-              Service: cloudtrail.amazonaws.com
-            Action: s3:GetBucketAcl
-            Resource: !GetAtt TrailBucket.Arn
-            Condition:
-              StringEquals:
-                aws:SourceArn: !Sub arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/narrowkey-test
-          - Sid: CloudTrailWrite
-            Effect: Allow
-            Principal:
-              Service: cloudtrail.amazonaws.com
-            Action: s3:PutObject
-            Resource: !Sub ${TrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*
-            Condition:
-              StringEquals:
-                aws:SourceArn: !Sub arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/narrowkey-test
-
-  # STS management events and S3 object events on the test bucket only.
-  Trail:
-    Type: AWS::CloudTrail::Trail
-    DependsOn: TrailBucketPolicy
-    Properties:
-      TrailName: narrowkey-test
-      S3BucketName: !Ref TrailBucket
-      IsLogging: true
-      IsMultiRegionTrail: false
-      IncludeGlobalServiceEvents: true
-      EnableLogFileValidation: true
-      AdvancedEventSelectors:
-        - Name: Management events
-          FieldSelectors:
-            - Field: eventCategory
-              Equals: [Management]
-        - Name: Test bucket object events
-          FieldSelectors:
-            - Field: eventCategory
-              Equals: [Data]
-            - Field: resources.type
-              Equals: [AWS::S3::Object]
-            - Field: resources.ARN
-              StartsWith: [!Sub "${TestBucket.Arn}/"]
 
   GitHubOidcProvider:
     Type: AWS::IAM::OIDCProvider
@@ -212,18 +129,6 @@ Resources:
                   - s3:PutObject
                   - s3:DeleteObject
                 Resource: !Sub ${TestBucket.Arn}/*
-              - Sid: ReadTrail
-                Effect: Allow
-                Action: cloudtrail:LookupEvents
-                Resource: "*"
-              - Sid: ReadTrailLogs
-                Effect: Allow
-                Action:
-                  - s3:GetObject
-                  - s3:ListBucket
-                Resource:
-                  - !GetAtt TrailBucket.Arn
-                  - !Sub ${TrailBucket.Arn}/AWSLogs/*
 
   Budget:
     Type: AWS::Budgets::Budget
@@ -254,8 +159,6 @@ Resources:
 Outputs:
   Bucket:
     Value: !Ref TestBucket
-  TrailBucket:
-    Value: !Ref TrailBucket
   CiRoleArn:
     Value: !GetAtt CiRole.Arn
   CanaryRoleArn:

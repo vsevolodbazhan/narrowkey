@@ -2,12 +2,10 @@
 
 import json
 
-import boto3
 from openai import OpenAI
 
-from narrowkey.broker import Event, Review, Verdict, reconcile
-from narrowkey.policy import Decision, Denied, Model, Policy, Task
-from narrowkey.store import Store
+from narrowkey.broker import Review, Verdict
+from narrowkey.policy import Decision, Denied, Model
 
 
 class Recommendation(Model):
@@ -48,44 +46,3 @@ def approve(review: Review) -> Verdict:
         if tty.readline().strip() != review.nonce[:8]:
             raise Denied
     return Verdict(digest=review.digest, decision="allow")
-
-
-def parse_event(raw: str) -> Event | None:
-    event = json.loads(raw)
-    if (
-        event.get("eventSource") != "sts.amazonaws.com"
-        or event.get("eventName") != "GetScopedCredentials"
-    ):
-        return None
-    description = (event.get("requestParameters") or {}).get("scopedSessionDescription")
-    if not description:
-        return None
-    identity = event["userIdentity"]
-    creds = (event.get("responseElements") or {}).get("credentials") or {}
-    return Event(
-        description=description,
-        issuer=identity["accessKeyId"],
-        arn=identity["arn"],
-        failed=bool(event.get("errorCode")),
-        key=creds.get("accessKeyId"),
-    )
-
-
-def sync_events(store: Store, task: Task, region: str, policy: Policy, clock) -> None:
-    if not policy.can_reconcile:
-        return
-    issuers = {a.issuer for a in store.history(task, clock()) if a.status in ("pending", "unknown")}
-    if not issuers:
-        return
-    trail = boto3.Session(profile_name=policy.trail_profile).client(
-        "cloudtrail", region_name=region
-    )
-    for issuer in issuers:
-        pages = trail.get_paginator("lookup_events").paginate(
-            LookupAttributes=[{"AttributeKey": "AccessKeyId", "AttributeValue": issuer}]
-        )
-        for page in pages:
-            events = [
-                event for row in page["Events"] if (event := parse_event(row["CloudTrailEvent"]))
-            ]
-            reconcile(store, task, events, clock())

@@ -6,7 +6,7 @@ Narrowkey gives an agent up to five minutes of read or list access to one S3 obj
 
 ## Try it offline
 
-Use a POSIX host with [uv](https://docs.astral.sh/uv/). The tests use botocore Stubber and fake review and CloudTrail responses. The optional Docker test uses an already installed Python image, runs an MCP handshake and checks isolation without AWS credentials.
+Use a POSIX host with [uv](https://docs.astral.sh/uv/). The tests use botocore Stubber and fake reviews. The optional Docker test uses an already installed Python image, runs an MCP handshake and checks isolation without AWS credentials.
 
 ```sh
 uv sync --locked
@@ -31,7 +31,7 @@ The hook runs Ruff lint and formatting checks, ty, Bandit and pytest without rew
 
 ## Live AWS tests
 
-[`tests/test_live_aws.py`](tests/test_live_aws.py) checks that AWS enforces the issued grants: sibling reads, broader listings, writes, copies, deletes, bucket changes, role assumption and further scoping are denied, and grants expire. It runs against a dedicated test account created from [`infra/aws/test-account.yaml`](infra/aws/test-account.yaml), which holds only test fixtures. The stack creates a test bucket with SSE-S3, a CloudTrail trail with S3 data events for that bucket, a GitHub OIDC role, a role with no permissions that the tests try to assume, and a monthly budget alert.
+[`tests/test_live_aws.py`](tests/test_live_aws.py) checks that AWS enforces the issued grants: sibling reads, broader listings, writes, copies, deletes, bucket changes, role assumption and further scoping are denied, and grants expire. It runs against a dedicated test account created from [`infra/aws/test-account.yaml`](infra/aws/test-account.yaml), which holds only test fixtures. The stack creates a test bucket with SSE-S3, a GitHub OIDC role, a role with no permissions that the tests try to assume, and a monthly budget alert.
 
 ```sh
 aws cloudformation deploy --stack-name narrowkey-test --region <region> \
@@ -52,7 +52,7 @@ Use one private local directory per broker, by default `~/.narrowkey` (override 
 
 Configure a named AWS profile with refreshable temporary credentials and a known expiration. It needs permission to scope credentials and to perform the allowed S3 actions. Use SSE-S3 buckets in the selected commercial AWS region.
 
-Create `~/.narrowkey/policy.json` with your profile, region and paths. The default configuration requires no CloudTrail permissions.
+Create `~/.narrowkey/policy.json` with your profile, region and paths.
 
 ```json
 {
@@ -135,15 +135,3 @@ uv run narrowkey close investigate-42
 The local audit log records credential attempts and outcomes. On timeout, the attempt stays pending for the requested duration. After expiry its status becomes `unknown` and it still counts against grant and target limits, even after a restart. Only confirmed failure releases capacity.
 
 Closing blocks new grants immediately. Existing grants can survive until expiry. For compromised sessions, follow the [emergency revocation procedure](docs/spec.md#audit-and-emergency-revocation).
-
-### Optional CloudTrail integration
-
-Set the top-level `trail_profile` to a named AWS profile with `cloudtrail:LookupEvents` permission, for example `"trail_profile": "trail-reader"`. Narrowkey then checks STS management events after a timeout. Use the following command to check again after delayed events or a crash.
-
-```sh
-uv run narrowkey audit investigate-42 --reconcile
-```
-
-Omit `trail_profile` to disable lookups. Older policies remain valid. An explicit `"sts_management_events": false` disables lookups even when a profile is present.
-
-To audit individual reads, optionally enable [S3 data events](https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-cloudtrail-logging-for-s3.html) and match each event's access key ID to `key` in the local audit log. The legacy `s3_data_events` flag is informational. Narrowkey never changes or verifies trail selectors.

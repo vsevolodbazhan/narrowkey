@@ -1,4 +1,3 @@
-import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
@@ -8,9 +7,8 @@ from botocore.exceptions import ReadTimeoutError
 from conftest import ARN, MANIFEST, REGION, RUN, allow, request, rule
 
 from narrowkey import aws
-from narrowkey.adapters import parse_event
 from narrowkey.aws import derive
-from narrowkey.broker import Broker, Denied, Event, Verdict, reconcile
+from narrowkey.broker import Broker, Denied, Verdict
 from narrowkey.policy import iam, task_policy
 
 
@@ -246,62 +244,34 @@ def test_packed_overflow_releases_and_consumes(rig):
     assert [a.status for a in rig.history()] == ["failed", "issued"]
 
 
-@pytest.mark.parametrize(
-    "outcome", ["success", "failure", "missing", "late_failure", "late_success"]
-)
-def test_reconciliation(rig, monkeypatch, outcome):
+def test_timeout_stays_charged_without_retry(rig, monkeypatch):
     broker = rig.start(max_grants=1)
     rig.parents()
     rig.grant(request())
     client = aws.client("sts", REGION, rig.root)
     original = client.get_scoped_credentials
+    calls = []
 
     def timeout(**kwargs):
         result = original(**kwargs)
         if "ScopedSessionDescription" in kwargs:
+            calls.append(kwargs)
             raise ReadTimeoutError(endpoint_url="sts")
         return result
 
-    with monkeypatch.context() as patch:
-        patch.setattr(client, "get_scoped_credentials", timeout)
-        with pytest.raises(Denied):
-            broker.issue(request())
+    monkeypatch.setattr(client, "get_scoped_credentials", timeout)
+    with pytest.raises(Denied):
+        broker.issue(request())
+    assert len(calls) == 1
     [attempt] = rig.history()
     assert attempt.status == "pending"
     with pytest.raises(Denied):
         rig.bind().issue(request())
-    failure = outcome.endswith("failure")
-    raw = {
-        "eventSource": "sts.amazonaws.com",
-        "eventName": "GetScopedCredentials",
-        "userIdentity": {"arn": ARN, "accessKeyId": attempt.issuer},
-        "requestParameters": {"scopedSessionDescription": attempt.description},
-    }
-    if failure:
-        raw["errorCode"] = "AccessDenied"
-    else:
-        raw["responseElements"] = {"credentials": {"accessKeyId": "issued-id"}}
-    event = parse_event(json.dumps(raw))
-    assert isinstance(event, Event)
-    for change in ({"issuer": "wrong"}, {"arn": "wrong"}, {"description": "wrong"}):
-        reconcile(rig.store, rig.task, [event.model_copy(update=change)], rig.at)
-    assert rig.history()[0].status == "pending"
-    if outcome.startswith("late") or outcome == "missing":
-        rig.at += timedelta(seconds=301)
-        assert rig.history()[0].status == "unknown"
-    if outcome != "missing":
-        reconcile(rig.store, rig.task, [event, event], rig.at)
-        reconcile(rig.store, rig.task, [event], rig.at)
-    if failure:
-        rig.grant(request(), 2)
-        broker.issue(request())
-        assert len(rig.history()) == 2
-    else:
-        with pytest.raises(Denied):
-            broker.issue(request())
-        assert len(rig.history()) == 1
-        if outcome != "missing":
-            assert rig.history()[0].key == "issued-id"
+    rig.at += timedelta(seconds=301)
+    with pytest.raises(Denied):
+        rig.bind().issue(request())
+    assert [a.status for a in rig.history()] == ["unknown"]
+    assert len(calls) == 1
 
 
 def test_fractional_deadline_after_slow_task_issuance(rig, monkeypatch):
@@ -322,71 +292,3 @@ def test_fractional_deadline_after_slow_task_issuance(rig, monkeypatch):
     # Stubber's prebuilt response expires 200 ms before the requested 89 seconds.
     assert session.expires == rig.history()[0].expires
     assert (session.expires - rig.at).total_seconds() == 88.8
-
-
-@pytest.mark.parametrize(
-    ("settings", "lookup"),
-    [
-        ({}, "disabled"),
-        ({"sts_management_events": True, "s3_data_events": True}, "disabled"),
-        ({"trail_profile": "audit", "sts_management_events": False}, "disabled"),
-        ({"trail_profile": "audit"}, "available"),
-        ({"trail_profile": "audit"}, "unavailable"),
-        ({"trail_profile": "audit", "s3_data_events": False}, "available"),
-    ],
-)
-def test_timeout_recovery_without_retry(rig, monkeypatch, settings, lookup):
-    from unittest.mock import Mock
-
-    from narrowkey import adapters
-
-    rig.policy = rig.policy.model_copy(update=settings)
-    broker = rig.start(max_grants=1)
-    rig.parents()
-    rig.grant(request())
-    sts = aws.client("sts", REGION, rig.root)
-    original = sts.get_scoped_credentials
-    trail = Mock()
-    if lookup == "unavailable":
-        trail.paginate.side_effect = PermissionError
-
-    def timeout(**kwargs):
-        result = original(**kwargs)
-        if "ScopedSessionDescription" in kwargs:
-            [attempt] = rig.history()
-            event = {
-                "eventName": "GetScopedCredentials",
-                "eventSource": "sts.amazonaws.com",
-                "requestParameters": {"scopedSessionDescription": attempt.description},
-                "userIdentity": {"arn": ARN, "accessKeyId": attempt.issuer},
-                "errorCode": "AccessDenied",
-            }
-            trail.paginate.return_value = [{"Events": [{"CloudTrailEvent": json.dumps(event)}]}]
-            raise ReadTimeoutError(endpoint_url="sts")
-        return result
-
-    monkeypatch.setattr(sts, "get_scoped_credentials", timeout)
-    session = Mock()
-    session.return_value.client.return_value.get_paginator.return_value = trail
-    monkeypatch.setattr(adapters.boto3, "Session", session)
-    broker.recover = lambda task, region: adapters.sync_events(
-        rig.store, task, region, rig.policy, broker.clock
-    )
-    with pytest.raises(Denied):
-        broker.issue(request())
-    [attempt] = rig.history()
-    if lookup == "disabled":
-        session.assert_not_called()
-    else:
-        session.assert_called_once_with(profile_name="audit")
-        trail.paginate.assert_called_once_with(
-            LookupAttributes=[{"AttributeKey": "AccessKeyId", "AttributeValue": attempt.issuer}]
-        )
-    if lookup == "available":
-        assert attempt.status == "failed"
-    else:
-        assert attempt.status == "pending"
-        rig.at += timedelta(seconds=301)
-        with pytest.raises(Denied):
-            rig.bind().issue(request())
-        assert rig.history()[0].status == "unknown"
