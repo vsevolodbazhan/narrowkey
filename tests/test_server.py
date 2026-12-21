@@ -69,7 +69,7 @@ def test_private_relay(rig, monkeypatch):
 
 def register(rig, tmp_path):
     runner = CliRunner()
-    (tmp_path / "policy.json").write_text(rig.policy.model_dump_json())
+    (tmp_path / "policy.json").write_text(rig.policy.model_dump_json(exclude_none=True))
     path = tmp_path / "task.json"
     path.write_text(rig.task.model_dump_json())
     result = runner.invoke(app, ["register", str(path), "--home", str(tmp_path)])
@@ -80,9 +80,22 @@ def register(rig, tmp_path):
 def test_cli_trusted_lifecycle(rig, tmp_path):
     runner = register(rig, tmp_path)
     args = ["run", "--home", str(tmp_path)]
-    assert runner.invoke(app, ["audit", *args, "--reconcile"]).stdout == ""
+    assert runner.invoke(app, ["audit", *args]).exit_code == 0
+    disabled = runner.invoke(app, ["audit", *args, "--reconcile"])
+    assert disabled.exit_code == 2
+    assert "trail_profile" in disabled.output
     assert runner.invoke(app, ["close", *args]).exit_code == 0
     assert runner.invoke(app, ["run", *args, "reader", "image", "--", "command"]).exit_code != 0
+
+
+def test_cli_accepts_existing_cloudtrail_policy(rig, tmp_path):
+    rig.policy = rig.policy.model_copy(
+        update={"trail_profile": "audit", "sts_management_events": True, "s3_data_events": True}
+    )
+    runner = register(rig, tmp_path)
+    result = runner.invoke(app, ["audit", "run", "--home", str(tmp_path), "--reconcile"])
+    assert result.exit_code == 0
+    assert result.stdout == ""
 
 
 def test_docker_boundary(rig, tmp_path, monkeypatch):

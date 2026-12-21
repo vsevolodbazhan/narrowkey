@@ -53,7 +53,14 @@ def audit(task_id: str, home: Home = DEFAULT, reconcile: bool = False) -> None:
     store = Store(home)
     task, region = store.task(task_id)
     if reconcile:
-        sync_events(store, task, region, policy(home), now)
+        current = policy(home)
+        if not current.can_reconcile:
+            raise typer.BadParameter(
+                "CloudTrail is disabled. Set trail_profile and omit any false "
+                "sts_management_events flag, or run audit without --reconcile.",
+                param_hint="--reconcile",
+            )
+        sync_events(store, task, region, current, now)
     for attempt in store.history(task, now()):
         typer.echo(attempt.model_dump_json())
 

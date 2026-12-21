@@ -62,9 +62,6 @@ class Rig:
             version="1",
             local=local,
             rules=(rule(),),
-            trail_profile="audit",
-            sts_management_events=True,
-            s3_data_events=True,
         )
         self.task = Task(
             id="run",

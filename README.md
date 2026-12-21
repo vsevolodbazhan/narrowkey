@@ -21,16 +21,13 @@ uv run ty check
 
 Use one private local directory per broker, by default `~/.narrowkey` (override with `--home`). Keep its policy, SQLite database and lock files together. Only the trusted harness may run the CLI, select a task and agent, or edit these files. The broker uses local file locks across processes.
 
-Configure a named AWS profile with refreshable temporary credentials and a known expiration. It needs permission to scope credentials and to perform the allowed S3 actions. Use SSE-S3 buckets in the selected commercial AWS region. Configure a separate read-only profile for `cloudtrail:LookupEvents`.
+Configure a named AWS profile with refreshable temporary credentials and a known expiration. It needs permission to scope credentials and to perform the allowed S3 actions. Use SSE-S3 buckets in the selected commercial AWS region.
 
-Enable CloudTrail STS management events and S3 object read data events for all relevant paths first. The two event flags are required operator attestations. Narrowkey does not inspect your trail selectors. After verifying logging, create `~/.narrowkey/policy.json` with your own profiles, region and paths.
+Create `~/.narrowkey/policy.json` with your profile, region and paths. The default configuration requires no CloudTrail permissions.
 
 ```json
 {
   "version": "1",
-  "sts_management_events": true,
-  "s3_data_events": true,
-  "trail_profile": "trail-reader",
   "local": {
     "version": "1",
     "profile": "investigator",
@@ -103,8 +100,21 @@ Use the returned connection-local `handle` with `read_object(handle, key, offset
 
 ```sh
 uv run narrowkey audit investigate-42
-uv run narrowkey audit investigate-42 --reconcile
 uv run narrowkey close investigate-42
 ```
 
-A timeout triggers a CloudTrail lookup. Use `--reconcile` again after delayed events arrive or after a crash. Pending attempts reserve capacity. Unresolved attempts count as used after expiry. Only confirmed failure releases capacity. Match the issued access key ID in `key` to S3 data events. Closing blocks new grants immediately. Existing grants can survive until expiry. For compromised sessions, follow the [emergency revocation procedure](docs/spec.md#audit-and-emergency-revocation).
+The local audit log records credential attempts and outcomes. On timeout, the attempt stays pending for the requested duration. After expiry its status becomes `unknown` and it still counts against grant and target limits, even after a restart. Only confirmed failure releases capacity.
+
+Closing blocks new grants immediately. Existing grants can survive until expiry. For compromised sessions, follow the [emergency revocation procedure](docs/spec.md#audit-and-emergency-revocation).
+
+### Optional CloudTrail integration
+
+Set the top-level `trail_profile` to a named AWS profile with `cloudtrail:LookupEvents` permission, for example `"trail_profile": "trail-reader"`. Narrowkey then checks STS management events after a timeout. Use the following command to check again after delayed events or a crash.
+
+```sh
+uv run narrowkey audit investigate-42 --reconcile
+```
+
+Omit `trail_profile` to disable lookups. Older policies remain valid. An explicit `"sts_management_events": false` disables lookups even when a profile is present.
+
+To audit individual reads, optionally enable [S3 data events](https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-cloudtrail-logging-for-s3.html) and match each event's access key ID to `key` in the local audit log. The legacy `s3_data_events` flag is informational. Narrowkey never changes or verifies trail selectors.

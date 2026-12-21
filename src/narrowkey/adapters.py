@@ -72,6 +72,8 @@ def parse_event(raw: str) -> Event | None:
 
 
 def sync_events(store: Store, task: Task, region: str, policy: Policy, clock) -> None:
+    if not policy.can_reconcile:
+        return
     issuers = {a.issuer for a in store.history(task, clock()) if a.status in ("pending", "unknown")}
     if not issuers:
         return

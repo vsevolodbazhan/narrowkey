@@ -322,17 +322,31 @@ def test_fractional_deadline_after_slow_task_issuance(rig, monkeypatch):
     assert (session.expires - rig.at).total_seconds() == 88.8
 
 
-def test_timeout_queries_cloudtrail_without_retry(rig, monkeypatch):
+@pytest.mark.parametrize(
+    ("settings", "lookup"),
+    [
+        ({}, "disabled"),
+        ({"sts_management_events": True, "s3_data_events": True}, "disabled"),
+        ({"trail_profile": "audit", "sts_management_events": False}, "disabled"),
+        ({"trail_profile": "audit"}, "available"),
+        ({"trail_profile": "audit"}, "unavailable"),
+        ({"trail_profile": "audit", "s3_data_events": False}, "available"),
+    ],
+)
+def test_timeout_recovery_without_retry(rig, monkeypatch, settings, lookup):
     from unittest.mock import Mock
 
     from narrowkey import adapters
 
+    rig.policy = rig.policy.model_copy(update=settings)
     broker = rig.start(max_grants=1)
     rig.parents()
     rig.grant(request())
     sts = aws.client("sts", REGION, rig.root)
     original = sts.get_scoped_credentials
     trail = Mock()
+    if lookup == "unavailable":
+        trail.paginate.side_effect = PermissionError
 
     def timeout(**kwargs):
         result = original(**kwargs)
@@ -359,7 +373,18 @@ def test_timeout_queries_cloudtrail_without_retry(rig, monkeypatch):
     with pytest.raises(Denied):
         broker.issue(request())
     [attempt] = rig.history()
-    assert attempt.status == "failed"
-    trail.paginate.assert_called_once_with(
-        LookupAttributes=[{"AttributeKey": "AccessKeyId", "AttributeValue": attempt.issuer}]
-    )
+    if lookup == "disabled":
+        session.assert_not_called()
+    else:
+        session.assert_called_once_with(profile_name="audit")
+        trail.paginate.assert_called_once_with(
+            LookupAttributes=[{"AttributeKey": "AccessKeyId", "AttributeValue": attempt.issuer}]
+        )
+    if lookup == "available":
+        assert attempt.status == "failed"
+    else:
+        assert attempt.status == "pending"
+        rig.at += timedelta(seconds=301)
+        with pytest.raises(Denied):
+            rig.bind().issue(request())
+        assert rig.history()[0].status == "unknown"
