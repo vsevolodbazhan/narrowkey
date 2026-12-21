@@ -87,6 +87,9 @@ def profile_choice():
 
 def reviewer_key():
     typer.echo("  OpenRouter receives the task goal, scope, request and evidence.")
+    found = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if found and ui.confirm("Use OPENROUTER_API_KEY from your shell?", default=True):
+        return found
     return typer.prompt("  OpenRouter key", hide_input=True)
 
 

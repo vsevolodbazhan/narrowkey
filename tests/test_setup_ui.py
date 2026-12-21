@@ -78,6 +78,11 @@ def broker(tmp_path, monkeypatch):
     b.db.close()
 
 
+@pytest.fixture(autouse=True)
+def no_reviewer_key_in_shell(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+
 def keys(monkeypatch, *presses):
     feed = iter(presses)
     monkeypatch.setattr(typer, "getchar", lambda: next(feed))
@@ -948,3 +953,15 @@ def test_form_names_several_permissions_in_its_first_two_lines():
     first, second = inline.form(msg)[0].splitlines()[:2]
     assert first == "Narrowkey access request: List bucket, Get object"
     assert second == "Needs approval: s3:GetObject, arn:aws:s3:::b/data/*, ap-south-1 and 1 more"
+
+
+def test_reviewer_key_comes_from_the_shell_when_set(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-shell")
+    answers = iter(["", "n"])
+    monkeypatch.setattr(
+        typer, "prompt", lambda *a, **k: next(answers) if "[Y/n]" in a[0] else "typed"
+    )
+    assert wizard.reviewer_key() == "sk-or-shell"
+    assert wizard.reviewer_key() == "typed"
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    assert wizard.reviewer_key() == "typed"
