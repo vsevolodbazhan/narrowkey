@@ -1,7 +1,7 @@
 [project]
 name = "narrowkey"
 version = "0.1.0"
-description = "Task-scoped, short-lived AWS credentials for AI agents"
+description = "Task-scoped, short-lived AWS credentials for AI agents."
 authors = [{ name = "Vsevolod Bazhan" }]
 readme = "README.md"
 license = "Apache-2.0"
