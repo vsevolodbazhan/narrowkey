@@ -1,7 +1,7 @@
 # Setup and usage
 
 This guide explains how to install, set up, and use Narrowkey.
-It runs as a local broker at the [Development security level](spec.md#what-ships-in-v02) on macOS and Linux.
+It runs as a local broker on macOS and Linux. See the [threat model](spec.md#threat-model) for its limits.
 Choose an AWS profile with only the permissions you need on a trusted computer.
 Code that runs as you can use your AWS profile, read its cache, or interfere with approval.
 The broker cannot prevent those actions. Check which external systems trust the AWS identity.
@@ -43,7 +43,7 @@ When an agent reports `owner_offline`, run `narrowkey approve` in a terminal and
 Press Ctrl-C to stop it.
 
 A connected client can answer forms for you. Another app that runs as you can use the same client name.
-That app can also use your AWS profile directly. Development mode cannot prevent this.
+That app can also use your AWS profile directly. A same-user local broker cannot prevent this.
 
 ## Try a task
 

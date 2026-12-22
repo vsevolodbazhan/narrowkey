@@ -16,6 +16,9 @@
 
 Narrowkey gives AI agents short-lived, narrow AWS access, without handing them your AWS session.
 
+> [!WARNING]
+> **Current limitations:** Narrowkey runs locally as your OS user on macOS and Linux. Other apps running as your user can still read local files, reach your AWS profile cache, or interfere with approvals. Do not use Narrowkey to protect production data yet.
+
 ## Why Narrowkey exists
 
 When an AI agent investigates an incident or analyzes data, you rarely know in advance which AWS resources it will need. Giving the agent your full AWS session creates an obvious blast radius: a prompt injection or a bad guess can expose unrelated data or change resources.
@@ -60,10 +63,6 @@ narrowkey setup
 Setup signs in to AWS, starts the service, and connects your agents, such as Claude Code, Codex, Gemini CLI, OpenCode, T3 Code, and Claude Desktop. It can also move the AWS profile out of `~/.aws/config` so agents do not pick it up directly through the AWS CLI.
 
 To upgrade later, run `uv tool upgrade narrowkey`, then run `narrowkey setup` again to restart the service. See [Setup and usage](docs/usage.md) for approvals, CLI commands, custom rules, and uninstalling.
-
-## Current status
-
-**Experimental (Development level).** Apps that run as your OS user can still read local files, reach your AWS profile cache, or interfere with approvals. Do not use Narrowkey to protect production data yet.
 
 The Docker launcher from v0.1 is not part of v0.2. To keep using it, pin `narrowkey==0.1.*` and see the [v0.1 documentation](https://github.com/vsevolodbazhan/narrowkey/tree/v0.1.0#readme).
 

@@ -1,6 +1,6 @@
 # Narrowkey v0.2 technical specification
 
-**Status** — Technical specification for the v0.2 local, experimental release (Development level). **Protected** sections describe a future target.
+**Status** — Technical specification for Narrowkey v0.2. **Protected** sections describe a future OS-isolated target.
 For the Docker launcher in `narrowkey==0.1.*`, use the [v0.1 specification](https://github.com/vsevolodbazhan/narrowkey/blob/v0.1.0/docs/spec.md).
 
 ## Product goal
