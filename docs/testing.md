@@ -5,6 +5,7 @@ This guide explains how to run offline tests, commit checks, and live AWS tests.
 ## Offline tests and static checks
 
 Use a POSIX host with [uv](https://docs.astral.sh/uv/). The offline suite uses fake STS responses. It needs no AWS credentials.
+To run the CLI from a checkout, prefix commands with `uv run --locked narrowkey`.
 
 Install locked dependencies and run the checks:
 
