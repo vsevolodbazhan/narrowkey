@@ -1,6 +1,6 @@
 # Narrowkey v0.2 technical specification
 
-**Status** — Design proposal for a local, experimental release. Commands and screens below describe proposed behavior.
+**Status** — Technical specification for the v0.2 local, experimental release (Development level). **Protected** sections describe a future target.
 For the Docker launcher in `narrowkey==0.1.*`, use the [v0.1 specification](https://github.com/vsevolodbazhan/narrowkey/blob/v0.1.0/docs/spec.md).
 
 ## Product goal
@@ -14,7 +14,7 @@ Explain what the agent needs, why it matters, and what approval would allow. The
 Measure both outcomes. Count prompts during a routine investigation and check that no critical broker grant escapes owner approval.
 The broker controls IAM permissions it issues. [External systems that trust the parent identity](#external-trust) can grant separate access.
 
-Support scoped CLI and SDK access across all AWS services compatible with `GetScopedCredentials` from the first preview.
+Support scoped CLI and SDK access across all AWS services compatible with `GetScopedCredentials`.
 An agent can request access to a new service without a new Narrowkey release or a full unlock.
 One process can use one grant across regions. Each permission keeps its own [endpoint region](#endpoint-regions).
 The owner can automate eligible reads and lists. Writes need an owner decision or a matching unlock.
@@ -22,7 +22,7 @@ AWS must be able to enforce the approved scope.
 
 ## What the user does
 
-After publication, install the Python package from PyPI. Run setup once on the computer where the agent runs.
+Install the Python package from PyPI. Run setup once on the computer where the agent runs.
 
 ```sh
 uv tool install narrowkey
@@ -59,11 +59,11 @@ A policy can allow specific requests without another prompt. A denial stops that
 | Use IAM actions and resources | Compile grants from AWS metadata. Apply the same policy checks across services. Reject unenforceable bounds. |
 | Return grant references | Narrowkey keeps AWS keys out of its own tool replies. A consuming process can still disclose its keys. |
 
-The remaining interface names, time limits, and platform choices are proposed defaults. Release gates appear at the end.
+Interface names, time limits, and platform choices below define the v0.2 defaults. Release checks appear at the end.
 
-### What ships in the preview
+### What ships in v0.2
 
-The v0.2 PyPI preview targets **Development** on macOS and Linux. **Protected** describes a later security target.
+The v0.2 release targets **Development** on macOS and Linux. **Protected** describes a later security target.
 Choose an AWS profile with only the permissions you need on a trusted computer. Tests of protected behavior gate that level only.
 
 | Property | Development | Protected target |
@@ -342,7 +342,7 @@ Refresh cannot extend a task deadline, reset counters, or relax policy.
 | Windows | [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) under a service identity | Test service-only access. Machine-wide decryption is too broad. |
 
 These are platform targets. The current file locks and terminal prompts need replacements on Windows.
-The unsigned macOS preview cannot claim exclusive Keychain access through a shared Python interpreter.
+The unsigned macOS release cannot claim exclusive Keychain access through a shared Python interpreter.
 In Development, reuse the saved profile after a restart only while its session is valid.
 `logout` locks access, closes tasks, removes local login material, and reports outstanding AWS expiry times.
 It does not sign the user out of unrelated browser or AWS sessions.
@@ -373,7 +373,7 @@ Quote and escape the agent's proposed goal and evidence. A friendly label cannot
 Let the owner inspect the full IAM scope and edit the proposal before approval.
 Store the approved text, source, account, client binding, policy version, limits, and absolute UTC deadline.
 The broker assigns the ID. A changed goal or wider scope needs a new approval.
-The owner must approve each preview task. A connected client can collect this decision for its own tasks.
+The owner must approve each task. A connected client can collect this decision for its own tasks.
 
 ### Approval channels
 
@@ -443,7 +443,7 @@ A later discovery outside this scope needs another task approval. It does not ch
 
 For automatic decisions, use `scope_source: policy`. Setup must collect a nonempty named ceiling before enabling this mode.
 If the user skips that step, keep manual mode. A missing ceiling in a policy-mode file is an error.
-The example below is a proposed custom policy. The setup wizard can generate the same policy.
+The example below is a custom policy. The setup wizard can generate the same policy.
 Use separate action and resource pairs to avoid granting unintended combinations.
 The second set lets the agent check the batch registry in DynamoDB. The owner can add it without installing an adapter.
 
@@ -658,7 +658,7 @@ An API operation can need several permissions. A single permission can also auth
 2. Apply the [AWS compatibility exclusions](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_getscopedcredentials.html) for scoped credentials before policy review.
    Reject excluded services and incompatible versions. For version-dependent support, ask the owner to attest to the target version.
    Bind the version to the exact ARN, task, and catalog revision on the owner channel. Reject missing or incompatible versions.
-   An agent assertion cannot establish compatibility. The preview cannot detect an unreported change to an engine version.
+   An agent assertion cannot establish compatibility. Narrowkey cannot detect an unreported change to an engine version.
 3. Check each action and target under [resource matching](#resource-matching). Compare the entire request with the task and policy.
    Evaluate [risk and policy](#minimum-decision) before any automatic decision. Show the effective permissions together.
 4. Compile one IAM statement per action, endpoint region, and corresponding resource group. Keep separate conditions on separate statements.
@@ -836,7 +836,7 @@ Do not translate that operation into an IAM action or give the agent the login t
 For invocation, explain that the caller controls input and the workload can act with permissions outside the grant.
 Ask the owner to check that the target cannot take arbitrary commands, code, or roles through input.
 Reject known command runners and unresolved execution boundaries. Reject any combination that also lets the caller change the workload.
-If an action allows overrides, only an enforceable IAM restriction can remove them. The preview assumes no such restriction by default.
+If an action allows overrides, only an enforceable IAM restriction can remove them. Narrowkey assumes no such restriction by default.
 For tagging, explain that changing tags can change access. Deny known access-control tag changes.
 If the broker cannot rule out changes to access rights, reject the grant. Otherwise ask before tagging, including during a scoped unlock.
 
@@ -1128,7 +1128,7 @@ For example, the `result` field of an accepted process grant can contain this ob
 }
 ```
 
-The proposed `narrowkey exec` adapter prepares a grant-specific profile in a temporary AWS config file.
+The `narrowkey exec` adapter prepares a grant-specific profile in a temporary AWS config file.
 The result's `profile` name works only inside that invocation. Select the grant by ID when starting another command.
 Use an absolute helper path with [credential_process](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sourcing-external.html).
 Keep the session proof separate from the profile and command arguments.
@@ -1164,7 +1164,7 @@ The shell can therefore use a grant from a separate MCP process. Assume any proc
 For protected use the trusted launcher must pass a private channel to the consuming helper.
 Without that binding, reject cross-process use in protected mode. A copied profile cannot establish a protected session.
 
-For a host without a shell, bind the proposed MCP `read_with_grant` tool to the originating session.
+For a host without a shell, bind the MCP `read_with_grant` tool to the originating session.
 Only accept a scoped grant for one exact S3 object and the `model` destination approved on the task and grant.
 Default to process delivery. Model delivery also needs `defaults.allow_model_reads: true`. Show the destination before approval.
 Recheck the grant, session, and destination before delivery. Request [bytes 0 through 65535](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html) only.
@@ -1181,7 +1181,7 @@ Treat these keys as portable until AWS expiry.
 
 ## Owner unlocks and access expiry
 
-These examples describe proposed CLI syntax. An unlock is a time window for new grants.
+These examples show the CLI syntax. An unlock is a time window for new grants.
 A task unlock targets the named task. A personal CLI session uses its own owner-approved task.
 The commands below are alternatives. Use the smallest scope that covers the work.
 
@@ -1209,12 +1209,14 @@ Reject unknown options and repeated arguments. Use these command forms after `na
 | `close`, `audit` | One task ID |
 | `unlock` | One target, one permission choice, and `--duration DURATION` in policy duration format |
 | `propose`, `request` | One JSON object matching `create_task` or `request_access` on stdin or with `--json FILE` |
-| `status` | No arguments for broker status, or one of `--request ID` and `--task ID` |
+| `status` | No arguments for broker status, optional `--json`, or one of `--request ID` and `--task ID` |
 | `grants` | `--task ID` |
 | `exec` | `--grant ID -- COMMAND [ARG ...]` |
 | `setup` | No arguments, `--agents NAME`, or `--no-agents` |
-| `approve`, `serve`, `doctor`, `uninstall` | None |
+| `doctor` | Optional `--json` |
+| `approve`, `serve`, `uninstall`, `version` | None |
 | `mcp` | Optional `--client NAME` |
+| `catalog` | `refresh` |
 | `policy` | `show`, `edit`, `validate FILE`, or `apply FILE` |
 
 For `request`, the optional `--task ID` and `--full` shortcuts set `task_id` and `mode` respectively.
@@ -1348,7 +1350,7 @@ Use stable correlation IDs and policy digests. Avoid raw prompts, tokens, secret
 Reject privileged actions and new grants if the broker cannot durably journal them. Keep lock and logout available on storage failure.
 Report audit gaps. Local records in an unprotected account cannot prove that no one changed them.
 
-Keep v0.1 data separate during preview. Do not silently convert S3 policies or trust a legacy task.
+Keep v0.1 data separate. Do not silently convert S3 policies or trust a legacy task.
 Show any proposed migration and compare effective permissions before owner approval. Start with no active grants.
 The v0.1 MCP response includes credentials. Negotiate a new contract and reject incompatible clients without a raw-key fallback.
 The existing Docker `run` workflow uses the v0.1 protocol and S3 proxy. Keep it available through the separate v0.1 release.

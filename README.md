@@ -50,22 +50,20 @@ Suppose you ask an agent to find why yesterday's ETL job is missing output files
 
 ## Get started
 
-Narrowkey runs as a local service on macOS or Linux. It needs Python 3.15 and an AWS profile that uses AWS browser login or IAM Identity Center. Choose a profile with only the permissions you need.
-
-The v0.2 preview is not on PyPI yet. Run it from a checkout:
+Narrowkey runs as a local service on macOS or Linux. It needs Python 3.15, [uv](https://docs.astral.sh/uv/), and an AWS profile that uses AWS browser login or IAM Identity Center. Choose a profile with only the permissions you need.
 
 ```sh
-git clone https://github.com/vsevolodbazhan/narrowkey
-cd narrowkey
-uv sync --locked
-uv run --locked narrowkey setup
+uv tool install narrowkey
+narrowkey setup
 ```
 
-Setup signs in to AWS, starts the service, and connects your agents, such as Claude Code, Codex, Gemini CLI, OpenCode, T3 Code and Claude Desktop. See the [local broker guide](docs/development.md) for approvals, the CLI and custom rules.
+Setup signs in to AWS, starts the service, and connects your agents, such as Claude Code, Codex, Gemini CLI, OpenCode, T3 Code, and Claude Desktop. It can also move the AWS profile out of `~/.aws/config` so agents do not pick it up directly through the AWS CLI.
+
+To upgrade later, run `uv tool upgrade narrowkey`, then run `narrowkey setup` again to restart the service. See [Setup and usage](docs/usage.md) for approvals, CLI commands, custom rules, and uninstalling.
 
 ## Current status
 
-**Experimental local preview.** Apps that run as your user can use your AWS profile directly or interfere with approvals. Do not use Narrowkey to protect production data yet.
+**Experimental (Development level).** Apps that run as your OS user can still read local files, reach your AWS profile cache, or interfere with approvals. Do not use Narrowkey to protect production data yet.
 
 The Docker launcher from v0.1 is not part of v0.2. To keep using it, pin `narrowkey==0.1.*` and see the [v0.1 documentation](https://github.com/vsevolodbazhan/narrowkey/tree/v0.1.0#readme).
 
@@ -73,7 +71,7 @@ The Docker launcher from v0.1 is not part of v0.2. To keep using it, pin `narrow
 
 All technical documentation lives in `docs/` (written in ASD-STE100 Simplified Technical English):
 
-- [Local broker guide](docs/development.md): setup, approvals, tasks, grants, audit and custom rules.
-- [Technical specification](docs/spec-v0.2.md): design, threat model, IAM policy generation, AWS enforcement and release checks.
-- [Development and testing](docs/testing.md): offline test suite, commit checks, CI, and live AWS enforcement tests.
+- [Setup and usage](docs/usage.md): installation, setup, approvals, tasks, grants, unlocks, audit, custom rules, and uninstall.
+- [Technical specification](docs/spec.md): design, threat model, IAM policy generation, AWS enforcement, and release checks.
+- [Development and testing](docs/testing.md): running from a checkout, offline test suite, commit checks, CI, and live AWS enforcement tests.
 - [Releases](docs/releasing.md): versioning, release pull requests, and publishing to PyPI.

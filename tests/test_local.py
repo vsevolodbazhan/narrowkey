@@ -20,7 +20,7 @@ from narrowkey.local.policy import Policy, grant_input, migrate
 from narrowkey.local.presentation import describe
 from narrowkey.local.schema import Error, parse
 
-SPEC = (Path(__file__).parents[1] / "docs/spec-v0.2.md").read_text()
+SPEC = (Path(__file__).parents[1] / "docs/spec.md").read_text()
 YAML = SPEC.split("```yaml")[1].split("```")[0]
 S3, REGISTRY, TASK, COMBINED, _ = map(json.loads, re.findall(r"```json\n(.*?)\n```", SPEC, re.S))
 ACCOUNT = "123456789012"
