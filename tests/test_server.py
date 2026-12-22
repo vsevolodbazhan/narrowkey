@@ -8,7 +8,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from typer.testing import CliRunner
 
 from narrowkey import server
-from narrowkey.cli import app
+from narrowkey.legacy import app
 
 
 def test_request_access_returns_stage_three_credentials(rig):

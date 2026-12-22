@@ -1,0 +1,120 @@
+"""Setup questions. Policies built here pass the same validation as a file sent to the broker."""
+
+import os
+import re
+import subprocess  # nosec B404
+from pathlib import Path
+
+import botocore.session
+import typer
+
+from . import ui
+from .policy import Policy
+from .schema import Error, dumps, parse, require
+
+NAME = re.compile(r"[\w.@+=,-]{1,128}")
+
+
+def profiles():
+    # Reading configured profile names does not start a credential provider.
+    found = botocore.session.get_session().full_config.get("profiles", {})
+    return {
+        name: p
+        for name, p in found.items()
+        if NAME.fullmatch(name) and {"login_session", "sso_start_url", "sso_session"} & set(p)
+    }
+
+
+URL = re.compile(r"https://\S+")
+
+
+def aws_cli():
+    # NARROWKEY_AWS_CLI lets tests use a fake CLI instead of opening a browser.
+    paths = (os.environ.get("NARROWKEY_AWS_CLI", ""), "/usr/local/bin/aws", "/opt/homebrew/bin/aws")
+    found = next((p for p in (*paths, "/usr/bin/aws") if p and Path(p).is_file()), None)
+    if found is None:
+        raise Error("aws_cli_required")
+    return found
+
+
+def new_profile(heading=True):
+    """Create a profile with aws login. Keep its questions and messages out of the screen."""
+    if heading:
+        ui.title("AWS profile")
+    name = typer.prompt("  Name for the new profile", default="narrowkey").strip()
+    require(NAME.fullmatch(name), "invalid_profile")
+    found = profiles()
+    if name in found:
+        ui.done(name)
+        return name, found[name].get("region")
+    region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "us-east-1"
+    typer.echo("  Opening the browser to sign in…")
+    command = [aws_cli(), "login", "--profile", name, "--region", region, "--no-cli-pager"]
+    output = []
+    with subprocess.Popen(  # noqa: S603  # nosec B603
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    ) as process:
+        for line in process.stdout or ():
+            output.append(line.rstrip())
+            for link in URL.findall(line):
+                ui.row("", typer.style(link, dim=True), 4)
+    if process.returncode != 0:
+        last = next((line for line in reversed(output) if line.strip()), "")
+        if last:
+            ui.error(last[:300])
+        raise Error("login_failed")
+    found = profiles()
+    require(name in found, "profile_not_created")
+    ui.done("Signed in")
+    return name, found[name].get("region")
+
+
+def profile_choice():
+    found = profiles()
+    preferred = os.getenv("AWS_PROFILE") or os.getenv("AWS_DEFAULT_PROFILE") or "default"
+    names = sorted(found, key=lambda name: (name != preferred, name))
+    if not names:
+        return new_profile()
+    index = ui.choose("AWS profile", [*names, "Sign in to another account"])
+    if index == len(names):
+        return new_profile()
+    return names[index], found[names[index]].get("region")
+
+
+def policy_file(account, home):
+    while True:
+        path = Path(typer.prompt("  Policy file")).expanduser()
+        try:
+            require(path.is_file() and path.stat().st_size <= 65536, "invalid_policy_file")
+            text = path.read_text()
+            policy = Policy(parse(text, True))
+            require(policy.account == account and policy.home == home, "identity_mismatch")
+            return text
+        except (Error, ValueError, OSError) as exc:
+            reason = (
+                "It must match this account and region." if str(exc) == "identity_mismatch" else ""
+            )
+            ui.warn(f"Could not use that file. {reason}".rstrip())
+
+
+def proposal(account, home):
+    """Return the policy text to apply."""
+    mode = ui.choose(
+        "How should Narrowkey decide requests?",
+        ["Ask me each time", "Configure custom rules"],
+    )
+    if mode == 1:
+        return policy_file(account, home)
+    data = {
+        "version": 2,
+        "scope_source": "task",
+        "account": account,
+        "sts_region": home,
+        "defaults": {"decision": "ask"},
+    }
+    Policy(data)
+    return dumps(data)
