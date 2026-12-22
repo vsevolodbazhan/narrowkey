@@ -3,6 +3,7 @@
 This guide explains how to install, set up, and use Narrowkey.
 It runs as a local broker on macOS and Linux. See the [threat model](spec.md#threat-model) for its limits.
 Choose an AWS profile with only the permissions you need on a trusted computer.
+The profile needs `sts:GetScopedCredentials` so Narrowkey can limit the permissions of each grant.
 Code that runs as you can use your AWS profile, read its cache, or interfere with approval.
 The broker cannot prevent those actions. Check which external systems trust the AWS identity.
 A process that receives scoped credentials can copy them until AWS expiry.
@@ -19,8 +20,31 @@ narrowkey setup
 
 Setup starts the Narrowkey service and keeps it running when you sign in to your computer.
 Use the arrow keys and Enter to choose an option. In the agent list, press Space to select or clear an agent.
-Setup opens the browser only if the AWS session of the profile has expired.
-It can move the profile out of `~/.aws/config` into Narrowkey so agents do not use it directly.
+Select an existing profile or choose **Sign in to another account** to create one.
+If there are no profiles, setup asks how you sign in. You need AWS CLI v2 to create a profile.
+
+- For IAM Identity Center, choose **AWS access portal (SSO)** and name the profile.
+  Narrowkey uses the profile name as the SSO session name.
+  If that session exists, check the portal URL before you agree to use it.
+  Choose a different name to start a separate session.
+  For a new session, enter the start URL. Narrowkey reads the IAM Identity Center region
+  from the public page of a standard AWS access portal. If it cannot find the region, enter it manually.
+  Narrowkey accepts the default registration scope `sso:account:access`.
+  If your AWS CLI shows a different prompt, answer it in the terminal.
+  Sign in through your organization and select the AWS account and role.
+  The default region for AWS commands can differ from the IAM Identity Center region.
+  Setup accepts JSON as the default output format for the AWS CLI.
+- For console login, choose **AWS console**, name the profile, and sign in through the browser.
+
+For an existing profile, setup opens the browser only if the AWS session has expired.
+Setup can move the profile out of `~/.aws/config` and its sign-in token into Narrowkey.
+If another profile uses the same SSO session, both profiles keep access through the AWS CLI.
+Create a separate session to move a profile into Narrowkey.
+An earlier version can leave the SSO token in the public cache.
+Setup asks before it moves that token.
+
+When you change profiles, setup checks the new sign-in first.
+After a successful change, setup puts the previous private profile and its token back in `~/.aws`.
 Use `--no-agents` to set up Narrowkey without changing any agent settings.
 
 Run `narrowkey setup` again at any time. It shows the current account, decisions, and agents.

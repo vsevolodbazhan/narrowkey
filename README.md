@@ -60,6 +60,8 @@ uv tool install narrowkey
 narrowkey setup
 ```
 
+For a new profile, install AWS CLI v2 and choose **AWS access portal (SSO)** for IAM Identity Center or **AWS console** for browser login. You can also select an existing profile.
+
 Setup signs in to AWS, starts the service, and connects your agents, such as Claude Code, Codex, Gemini CLI, OpenCode, T3 Code, and Claude Desktop. It can also move the AWS profile out of `~/.aws/config` so agents do not pick it up directly through the AWS CLI.
 
 To upgrade later, run `uv tool upgrade narrowkey`, then run `narrowkey setup` again to restart the service. To undo setup, run `narrowkey uninstall`. It removes the service, managed MCP entries and skills, and restores a moved AWS profile. See [Setup and usage](docs/usage.md#upgrade-and-uninstall) for details.

@@ -125,7 +125,7 @@ def owner(op, **data):
     with connect(True) as sock:
         result = request(sock, op, data)
     if "error" in result:
-        raise Error(result["error"])
+        raise Error(result["error"], result.get("detail"))
     return result
 
 

@@ -1,8 +1,11 @@
 """Terminal controls for interactive commands. Machine-facing commands stay separate."""
 
+import errno
 import os
 import re
+import select
 import shutil
+import subprocess  # nosec B404
 import sys
 import termios
 import tty
@@ -32,6 +35,144 @@ def keypresses() -> Generator[Iterator[str]]:
         yield read()
     finally:
         termios.tcsetattr(fd, termios.TCSANOW, saved)
+
+
+def indented_command(command, *, prompts):
+    """Answer known prompts once and relay the interactive session with a two-column margin."""
+    width, height = shutil.get_terminal_size()
+    master, slave = os.openpty()
+    with os.fdopen(master, "rb", buffering=0) as output, os.fdopen(slave, "wb") as terminal:
+        tty.setraw(slave)
+        termios.tcsetwinsize(slave, (height, max(1, width - 2)))
+        with subprocess.Popen(  # noqa: S603  # nosec B603
+            command, stdin=slave, stdout=slave, stderr=slave
+        ) as process:
+            terminal.close()
+            keyboard = sys.stdin.fileno() if sys.stdin.isatty() else None
+            saved = termios.tcgetattr(keyboard) if keyboard is not None else None
+            try:
+                if keyboard is not None and saved is not None:
+                    mode = saved.copy()
+                    tty.cfmakecbreak(mode)
+                    # AWS menus bind Enter to CR. Cbreak alone translates it to LF.
+                    mode[0] &= ~termios.ICRNL
+                    termios.tcsetattr(keyboard, termios.TCSANOW, mode)
+                relay(output.fileno(), keyboard, dict(prompts))
+            except KeyboardInterrupt:
+                # The foreground AWS process also received SIGINT. Render its cleanup.
+                relay(output.fileno(), None, {})
+                raise
+            finally:
+                if keyboard is not None and saved is not None:
+                    termios.tcsetattr(keyboard, termios.TCSANOW, saved)
+                sys.stdout.buffer.write(b"\r")
+                sys.stdout.buffer.flush()
+            return process.wait()
+
+
+# AWS CLI's prompt_toolkit turns bracketed paste on and off around each prompt.
+# Suppress the whole interaction, including cursor moves and the echoed answer.
+PROMPT_START = b"\x1b[?2004h"
+PROMPT_END = b"\x1b[?2004l"
+CONTROL = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+class PromptFilter:
+    def __init__(self, master, prompts):
+        self.master = master
+        self.prompts = prompts
+        self.buffer = b""
+        self.history = b""
+        self.hidden = False
+
+    def fallback(self):
+        """Show an incomplete or unfamiliar interaction and return control to the user."""
+        pending, self.buffer = self.buffer, b""
+        self.hidden = False
+        self.prompts.clear()
+        return pending
+
+    def feed(self, chunk):
+        visible = bytearray()
+        for index, byte in enumerate(chunk):
+            if self.hidden:
+                self.buffer += bytes([byte])
+                if self.buffer.endswith(PROMPT_END):
+                    self.hidden = False
+                    self.buffer = b""
+                elif self.buffer.endswith(PROMPT_START) or len(self.buffer) > 8192:
+                    visible.extend(self.fallback())
+                continue
+            if not self.prompts:
+                visible.extend(chunk[index:])
+                break
+
+            # Terminal escape sequences and prompt labels can span multiple reads.
+            self.buffer += bytes([byte])
+            if len(self.buffer) > 1024 or self.buffer.endswith(b"\x1b[6n"):
+                visible.extend(self.fallback())
+                continue
+            framed = self.buffer.startswith(PROMPT_START)
+            if framed:
+                label = CONTROL.sub(b"", self.buffer)
+                if re.search(rb"\x1b(?:\[[0-9;?]*)?$", label):
+                    continue
+            elif PROMPT_START.startswith(self.buffer):
+                continue
+            else:
+                label = self.buffer
+
+            if label in self.prompts:
+                answer = self.prompts.pop(label)(self.history)
+                self.history = b""
+                if answer is not None:
+                    os.write(self.master, answer.encode() + b"\r")
+                    self.hidden = framed
+                    if not framed:
+                        self.buffer = b""
+                    continue
+            elif any(prompt.startswith(label) for prompt in self.prompts):
+                continue
+            visible.extend(self.buffer)
+            self.history = (self.history + self.buffer)[-8192:]
+            self.buffer = b""
+        return bytes(visible)
+
+
+def relay(master, keyboard, prompts):
+    stream = sys.stdout.buffer
+    if prompts:
+        stream.write(b"  ")
+    output = PromptFilter(master, prompts)
+    inputs = [master] if keyboard is None else [master, keyboard]
+    while True:
+        waiting = bool(output.buffer)
+        ready, _, _ = select.select(inputs, [], [], 0.5 if waiting else None)
+        if not ready:
+            stream.write(output.fallback())
+            stream.flush()
+            continue
+        if master in ready:
+            try:
+                chunk = os.read(master, 4096)
+            except OSError as exc:
+                if exc.errno == errno.EIO:  # Linux signals PTY EOF this way.
+                    chunk = b""
+                else:
+                    raise
+            if not chunk:
+                stream.write(output.fallback())
+                stream.flush()
+                return
+            chunk = output.feed(chunk)
+            stream.write(chunk.replace(b"\r", b"\r  ").replace(b"\n", b"\n  "))
+            stream.flush()
+        if keyboard in ready:
+            data = os.read(keyboard, 4096)
+            if not data:
+                inputs.remove(keyboard)
+            else:
+                os.write(master, data)
 
 
 def title(text):

@@ -10,13 +10,20 @@ from pathlib import Path
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import LoginError, ProfileNotFound, SSOError, TokenRetrievalError
+from botocore.exceptions import (
+    ClientError,
+    LoginError,
+    ProfileNotFound,
+    SSOError,
+    TokenRetrievalError,
+)
 
 from narrowkey.local.models import Session
 
 from .iam import Statement, document, regions
 from .policy import Policy, contained
-from .schema import Error, dumps, require
+from .presentation import role
+from .schema import Error, dumps, reply, require
 
 PROBE = dumps(
     {"Version": "2012-10-17", "Statement": [{"Effect": "Deny", "Action": "*", "Resource": "*"}]}
@@ -27,8 +34,8 @@ def clean_env(private=False):
     from .custody import environment
 
     return {
-        **(environment() if private else {}),
         "HOME": str(Path.home()),
+        **(environment() if private else {}),
         "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
         "AWS_EC2_METADATA_DISABLED": "true",
         "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "true",
@@ -148,7 +155,18 @@ def helper(data):
     require(not who["Arn"].endswith(":root") and who["Arn"].split(":")[1] == regions()[home])
     parent = parent.model_copy(update={"arn": who["Arn"]})
     if data["op"] == "login":
-        probe = scope(parent, home, PROBE, 60, expiry.timestamp())
+        try:
+            probe = scope(parent, home, PROBE, 60, expiry.timestamp())
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] in ("AccessDenied", "AccessDeniedException"):
+                # Send only the fields needed for the owner-facing explanation.
+                detail = {
+                    "profile": data["profile"],
+                    "account": who["Account"],
+                    "role": config.get("sso_role_name") or role(who),
+                }
+                raise Error("scoped_credentials_denied", detail) from None
+            raise
         require(identity(probe, home) == who)
         return who
     require(who == data["principal"], "identity_changed")
@@ -184,7 +202,7 @@ def call(**payload):
     require(result.returncode == 0, "provider_failed")
     value = json.loads(result.stdout)
     if "error" in value:
-        raise Error(value["error"])
+        raise Error(value["error"], value.get("detail"))
     return value
 
 
@@ -239,4 +257,4 @@ if __name__ == "__main__":
     try:
         print(dumps(helper(json.load(sys.stdin))))
     except Error as exc:
-        print(dumps({"error": str(exc)}))
+        print(dumps(reply(exc)))

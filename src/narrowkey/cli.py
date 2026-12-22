@@ -13,6 +13,7 @@ from typer.core import TyperCommand
 from narrowkey import __version__
 from narrowkey.local import client, integrations, setup, transport, ui
 from narrowkey.local.broker import TRUST_NOTE
+from narrowkey.local.presentation import literal
 from narrowkey.local.schema import Error, parse, reply, require
 from narrowkey.local.transport import rpc
 
@@ -287,6 +288,8 @@ REASONS = {
     "profile_not_found": "That AWS profile is gone. Run narrowkey setup to choose another one.",
     "login_failed": "AWS sign-in did not finish. Run narrowkey setup to try again.",
     "aws_cli_required": "Install the AWS CLI, then try again.",
+    "profile_conflict": "AWS profile or session conflict. Check ~/.aws/config before you retry.",
+    "shared_session": "This SSO session is shared. Choose a separate session for a private move.",
     "profile_not_created": "The AWS CLI did not create that profile.",
     "invalid_profile": "Use letters, digits and . _ - for the profile name.",
     "provider_failed": "AWS sign-in failed. Check the profile, then try again.",
@@ -303,8 +306,24 @@ REASONS = {
 }
 
 
+def explain_scope_denial(detail):
+    ui.done(
+        f"AWS sign-in succeeded for profile {literal(detail['profile'])}."
+        if detail
+        else "AWS sign-in succeeded."
+    )
+    ui.error("AWS denied sts:GetScopedCredentials.")
+    if detail:
+        ui.row("AWS account", literal(detail["account"]))
+        ui.row("Role", literal(detail["role"]))
+    typer.echo()
+    typer.echo("  Narrowkey needs this permission to limit what agents can do.")
+    typer.echo("  Ask your AWS administrator to allow sts:GetScopedCredentials")
+    typer.echo("  for this role, or choose another role in narrowkey setup.")
+
+
 def friendly(fn, *args):
-    """Interactive commands print one short sentence on failure, never a stack trace."""
+    """Show actionable errors without a stack trace."""
     try:
         return fn(*args)
     except typer.Abort, KeyboardInterrupt, EOFError:
@@ -314,6 +333,9 @@ def friendly(fn, *args):
     except typer.Exit:
         raise
     except Error as exc:
+        if str(exc) == "scoped_credentials_denied":
+            explain_scope_denial(exc.detail)
+            raise typer.Exit(1) from None
         message = REASONS.get(str(exc), str(exc).replace("_", " ").capitalize() + ".")
     except OSError:
         message = "Could not reach Narrowkey. Run narrowkey doctor for details."
