@@ -48,9 +48,11 @@ After a successful change, setup puts the previous private profile and its token
 Use `--no-agents` to set up Narrowkey without changing any agent settings.
 
 Run `narrowkey setup` again at any time. It shows the current account, decisions, and agents.
+Select one of them to change it, or select **Done** to keep everything.
 After a restart, the service signs in again with the same profile while its AWS session is valid.
 If the session has expired, run `narrowkey login`.
 Use `narrowkey status` to check the service and `narrowkey doctor` to check local health and bypass risks.
+Run `narrowkey` to list all commands, or add `--help` to a command to see its options.
 
 To run from a source checkout instead of a PyPI install, see [Development and testing](testing.md).
 
@@ -64,6 +66,7 @@ Use `narrowkey setup --agents t3-code` to see the command again. The active prov
 
 Other requests go to a terminal. These are CLI requests, clients without forms, unlocks, and catalog updates.
 When an agent reports `owner_offline`, run `narrowkey approve` in a terminal and leave it open.
+Each request shows the time left. After your decision, the request folds into one line, so the terminal keeps a log.
 Press Ctrl-C to stop it.
 
 A connected client can answer forms for you. Another app that runs as you can use the same client name.
@@ -88,6 +91,9 @@ narrowkey propose <<'JSON'
 }
 JSON
 ```
+
+The `propose` and `request` commands always print JSON. Other commands print a readable screen in a terminal.
+They print JSON in a pipe or with `--json`. Set `NO_COLOR` to turn off colors.
 
 Use the returned request ID with `narrowkey status --request ID`.
 After approval, replace `TASK_ID` with the returned task ID.
@@ -117,6 +123,7 @@ narrowkey close TASK_ID
 
 Use `narrowkey lock` to stop all new delivery. A lock cannot recall credentials that a client has copied.
 Use `narrowkey resume --task TASK_ID` or `narrowkey resume --all` with owner approval to resume after a lock.
+In a terminal, `resume`, `unlock`, and `catalog refresh` wait until you decide in the `narrowkey approve` terminal.
 Use `narrowkey unlock` for a time-limited delegation, and `narrowkey logout` to sign out of Narrowkey.
 A full unlock needs separate owner approval. It lets a full request use the parent's permissions.
 Changes in AWS can persist after the unlock ends.
