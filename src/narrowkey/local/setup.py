@@ -6,9 +6,12 @@ import subprocess  # nosec B404
 import sys
 import time
 from contextlib import suppress
+from datetime import datetime
 from pathlib import Path
 
 import typer
+
+from narrowkey import __version__
 
 from . import BUILD, custody, integrations, provider, ui, wizard
 from .broker import TRUST_NOTE, WARNING, forget_login_and_clients
@@ -38,7 +41,9 @@ def diagnostic():
 
 
 def interactive():
-    require(sys.stdin.isatty() and sys.stdout.isatty(), "terminal_required")
+    # Menus redraw in place, so a terminal without cursor movement cannot show them.
+    capable = not ui.console().is_dumb_terminal
+    require(sys.stdin.isatty() and sys.stdout.isatty() and capable, "terminal_required")
 
 
 # Service management
@@ -136,9 +141,7 @@ def wait_ready(build=None, seconds=20.0):
         time.sleep(0.2)
     log = STATE / "broker.log"
     lines = log.read_text(errors="replace").strip().splitlines() if log.is_file() else []
-    if lines:
-        ui.error(lines[-1][:200])
-    raise Error("service_unavailable")
+    raise Error("service_unavailable", lines[-1][:200] if lines else None)
 
 
 def ensure_service():
@@ -147,20 +150,22 @@ def ensure_service():
         return rpc("status"), False
     except OSError:
         pass
-    if (STATE / "registered").is_file() and manager() and loaded():
-        try:
-            return wait_ready(seconds=10), False
-        except Error:
-            pass
-    require(manager(), "no_service_manager")
-    install_service()
-    return wait_ready(), True
+    with ui.working("Starting Narrowkey"):
+        if (STATE / "registered").is_file() and manager() and loaded():
+            try:
+                return wait_ready(seconds=10), False
+            except Error:
+                pass
+        require(manager(), "no_service_manager")
+        install_service()
+        return wait_ready(), True
 
 
 def restart():
     require((STATE / "registered").is_file() and manager(), "foreground_broker")
-    install_service(restart=True)
-    return wait_ready(BUILD)
+    with ui.working("Restarting Narrowkey"):
+        install_service(restart=True)
+        return wait_ready(BUILD)
 
 
 def unregister():
@@ -193,8 +198,11 @@ def clear_setup():
 def uninstall():
     interactive()
     ui.title("Undo Narrowkey setup")
-    typer.echo("  This stops the service and removes managed MCP entries and skills.")
-    typer.echo("  Narrowkey forgets the login and trusted agents. Policy and audit history stay.")
+    ui.say(
+        "This stops the service and removes managed MCP entries and skills. "
+        "Narrowkey forgets the login and trusted agents. Policy and audit history stay."
+    )
+    ui.gap()
     if custody.moved():
         ui.warn("Restoring the AWS profile lets agents use it directly again.")
     if not ui.confirm("Continue?"):
@@ -217,14 +225,19 @@ def uninstall():
 
 def sign_in(profile, home, private=False):
     try:
-        return owner("sign_in", profile=profile, home=home, private=private)["principal"]
+        with ui.working("Checking AWS access"):
+            return owner("sign_in", profile=profile, home=home, private=private)["principal"]
     except Error as exc:
         if str(exc) != "login_required":
             raise
-    typer.echo(f"\n  Opening the browser to sign in to {literal(profile)}…")
-    who = owner("sign_in", profile=profile, home=home, browser=True, private=private)
+    with ui.working(browser(profile)):
+        who = owner("sign_in", profile=profile, home=home, browser=True, private=private)
     ui.done("Signed in")
     return who["principal"]
+
+
+def browser(profile):
+    return f"Opening the browser to sign in to {literal(profile)}"
 
 
 def kept(profile=None):
@@ -247,11 +260,12 @@ def shared_warning(profile):
 def wants_move(profile, quiet=False):
     if not custody.movable(profile) or kept() == profile:
         if not quiet:
-            typer.echo(f"\n  {WARNING}")
+            ui.warn(WARNING)
         return False
     if shared_warning(profile):
         return False
-    typer.echo(f"\n  Agents can use the {literal(profile)} profile directly and skip Narrowkey.")
+    ui.gap()
+    ui.say(f"Agents can use the {literal(profile)} profile directly and skip Narrowkey.")
     if not ui.confirm("Move it into Narrowkey? The AWS CLI will no longer see it.", True):
         kept(profile)
         return False
@@ -268,36 +282,62 @@ def offer_move(profile, home, quiet=False):
     return True
 
 
-def summary(who, home, policy=None, clients=None):
-    typer.echo()
-    ui.row("AWS account", literal(who["Account"]))
-    ui.row("Role" if ":assumed-role/" in who["Arn"] else "Identity", literal(role(who)))
-    ui.row("Regions", "Any")
-    if policy is None:
-        ui.row("Local protection", "Development")
-        return
-    ui.row("Decisions", policy_mode(policy) if policy else "Not set")
-    ui.row("Agents", ", ".join(integrations.label(n) for n in configured(clients)) or "None")
+def account(who):
+    return f"{literal(who['Account'])} / {literal(role(who))}"
 
 
-def overview(info, policy, rows=(), warnings=()):
-    """Human status for narrowkey status and doctor in a terminal. Warnings come last."""
-    ui.title("Narrowkey")
-    who = info.get("principal") or info.get("saved_principal")
-    if not who:
-        typer.echo("  Not set up. Run narrowkey setup.")
+def protection():
+    return (ui.WARN, "Protection", "Development")
+
+
+def signed_in(who):
+    ui.report([(ui.OK, "AWS account", account(who)), protection()])
+
+
+def state(info, policy):
+    """The three things that setup can change."""
+    who = info.get("principal") or info["saved_principal"]
+    agents = [integrations.label(n) for n in configured(info.get("clients"))]
+    return [
+        ("AWS account", account(who)),
+        ("Decisions", policy_mode(policy) if policy else "Not set"),
+        ("Agents", agents or "None"),
+    ]
+
+
+def overview(info, policy, rows=(), notes=()):
+    """Checks for narrowkey status and doctor in a terminal. The verdict comes last."""
+    ui.title(f"Narrowkey {__version__}")
+    if not (info.get("principal") or info.get("saved_principal")):
+        ui.warn("Not set up. Run narrowkey setup.")
         return
-    summary(who, info.get("home"), policy, info.get("clients"))
-    ui.row("Signed in", "Yes" if info.get("principal") else "No. Run narrowkey login.")
-    ui.row("Access", "Locked. Run narrowkey resume --all." if info.get("locked") else "Open")
-    ui.row("Terminal", "narrowkey approve is open" if info.get("owner") else "Not open")
-    for label, value in rows:
-        ui.row(label, value)
-    notes: list[str] = list(warnings)
-    if info.get("build") != BUILD:
-        notes.append("A newer version is installed. Run narrowkey setup to restart.")
+    (_, who), (_, mode), (_, agents) = state(info, policy)
+    current = info.get("build") == BUILD
+    checks = [
+        (True, "Service", "Running")
+        if current
+        else (False, "Service", "Runs another version. Run narrowkey setup."),
+        (True, "AWS account", who),
+        (True, "Sign-in", "Active")
+        if info.get("principal")
+        else (False, "Sign-in", "Signed out. Run narrowkey login."),
+        (False, "Access", "Locked. Run narrowkey resume --all.")
+        if info.get("locked")
+        else (True, "Access", "Open"),
+        (bool(policy), "Decisions", mode),
+        (agents != "None", "Agents", agents),
+    ]
+    if info.get("owner"):
+        checks.append((True, "Terminal", "narrowkey approve is open"))
+    ui.report(
+        [
+            *((ui.OK if good else ui.WARN, label, value) for good, label, value in checks),
+            *rows,
+            protection(),
+        ]
+    )
     if notes:
-        typer.echo()
+        ui.gap()
     for note in notes:
         ui.warn(note)
 
@@ -305,14 +345,16 @@ def overview(info, policy, rows=(), warnings=()):
 def checkup(diagnostic, policy):
     """Human doctor report. Names files and variables, never their values."""
     if diagnostic.get("error") == "broker_offline":
-        ui.title("Narrowkey")
-        ui.error("The Narrowkey service is not running. Run narrowkey setup.")
-        return
-    rows = [("Agent tools", f"{len(diagnostic.get('tools') or [])} available")]
+        ui.title(f"Narrowkey {__version__}")
+        raise Error("broker_offline")
+    tools = len(diagnostic.get("tools") or [])
+    rows = [(ui.OK if tools else ui.BAD, "Agent tools", f"{tools} available")]
     if diagnostic.get("environment"):
-        rows.append(("AWS variables", ", ".join(diagnostic["environment"])))
-    readable = [str(Path(p)).replace(str(Path.home()), "~") for p in diagnostic["accessible"]]
-    rows += [("Agents can read" if i == 0 else "", path) for i, path in enumerate(readable)]
+        rows.append((ui.WARN, "AWS variables", diagnostic["environment"]))
+    if diagnostic["accessible"]:
+        rows.append(
+            (ui.WARN, "Readable files", [integrations.short(p) for p in diagnostic["accessible"]])
+        )
     notes = [diagnostic["warning"], *([TRUST_NOTE] if diagnostic.get("principal") else [])]
     overview(diagnostic, policy, rows, notes)
 
@@ -364,8 +406,9 @@ def agents(current, agent=None, extra=()):
             n for n in names if n not in MANUAL and integrations.installed(n)
         ]
         picks = ui.choose(
-            "Agent integrations",
+            "Which agents should use Narrowkey?",
             [integrations.label(n) for n in names],
+            label="Agents",
             multiple=True,
             selected=[names.index(n) for n in preselect if n in names],
         )
@@ -380,16 +423,18 @@ def agents(current, agent=None, extra=()):
     plans = {n: c for n, c in plans.items() if c}
     if plans:
         # List every selected agent with its config, not only the ones that change.
-        typer.echo()
-        width = max(18, *(len(integrations.label(n)) + 2 for n in selected))
+        rows = []
         for name in selected:
             if name in MANUAL:
                 where = f"{LABELS[name]} settings, by hand"
             elif name in plans:
-                where = ", ".join(integrations.short(p) for p in plans[name])
+                where = [integrations.short(p) for p in plans[name]]
             else:
                 where = integrations.short(integrations.paths(name)[0])
-            ui.row(integrations.label(name), where, width)
+            rows.append((integrations.label(name), where))
+        ui.gap()
+        ui.facts(rows)
+        ui.gap()
         if not ui.confirm("Apply?", default=True):
             return current, {}
     for name, changes in plans.items():
@@ -421,23 +466,24 @@ def connected(selected, plans):
     for name in selected:
         if name in MANUAL:
             ui.warn(f"Add this MCP server in {LABELS[name]} settings:")
-            typer.echo(f"      {integrations.manual_command(name)}")
+            ui.command(f"  {integrations.manual_command(name)}")
     if plans:
         try:
-            integrations.check()
+            with ui.working("Checking the Narrowkey tools"):
+                integrations.check()
         except Error, OSError:
             ui.warn("Could not reach the Narrowkey tools. Run narrowkey doctor.")
         names = list(dict.fromkeys(LABELS[integrations.kind(n)] for n in plans))
         joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-        typer.echo(f"  Restart {joined} to load Narrowkey.")
+        ui.warn(f"Restart {joined} to load Narrowkey.")
 
 
 def finish(selected):
-    typer.secho("\nSetup complete", bold=True)
-    if selected:
-        typer.echo("Ask an agent to do something on AWS. You approve in the conversation.")
-    else:
-        typer.echo("Ask an agent to do something on AWS. Approve with narrowkey approve.")
+    ui.gap()
+    ui.done("Setup complete")
+    where = "You approve in the conversation" if selected else "Approve with narrowkey approve"
+    ui.say(f"  Ask an agent to do something on AWS. {where}.")
+    ui.gap()
 
 
 def first_run(agent, skip, registered):
@@ -446,11 +492,10 @@ def first_run(agent, skip, registered):
         switch_profile(rpc("status"), {}, profile, home)
     else:
         who = sign_in(profile, home)
-        summary(who, home)
+        signed_in(who)
         offer_move(profile, home)
         decisions(who["Account"], home)
     selected, plans = ([], {}) if skip else agents([], agent)
-    typer.echo()
     if registered:
         ui.done("Narrowkey starts when you sign in")
     connected(selected, plans)
@@ -464,13 +509,14 @@ def change_profile(info, policy):
 def switch_profile(info, policy, profile, region):
     # Validate without committing a new broker login or invalidating active tasks.
     try:
-        new = provider.call(op="login", profile=profile, home=region)
+        with ui.working("Checking AWS access"):
+            new = provider.call(op="login", profile=profile, home=region)
     except Error as exc:
         if str(exc) != "login_required":
             raise
-        typer.echo(f"  Opening the browser to sign in to {literal(profile)}…")
-        new = provider.call(op="login", profile=profile, home=region, browser=True)
-    summary(new, region)
+        with ui.working(browser(profile)):
+            new = provider.call(op="login", profile=profile, home=region, browser=True)
+    signed_in(new)
     move = wants_move(profile)
     candidate = None
     if new["Account"] != policy.get("account") or region != policy.get("sts_region"):
@@ -509,87 +555,75 @@ def offer_cache_migration():
         ui.done("Moved the SSO token into Narrowkey")
 
 
-def offer_new_agents(current, agent, skip):
-    """Offer installed agent configs that are not connected, then finish."""
-    selected, plans = current, {}
-    fresh = [] if agent or skip else unconnected(current)
-    if fresh:
-        typer.echo(f"\n  Not connected yet: {', '.join(integrations.label(n) for n in fresh)}")
-        selected, plans = agents(current, extra=fresh)
-        skipped([n for n in fresh if n not in selected])
-    if plans:
-        typer.echo()
+def change_agents(current, agent=None, extra=()):
+    selected, plans = agents(current, agent, extra)
+    if plans or any(n in MANUAL for n in selected if n not in current):
         connected(selected, plans)
-    finish(selected)
+    return selected
 
 
-def rerun(info, policy, agent, skip, shown):
-    home = info["home"]
+def rerun(info, policy, agent, skip):
+    replaced = False
     try:
-        who = sign_in(info["profile"], home, info.get("private", False))
+        sign_in(info["profile"], info["home"], info.get("private", False))
     except Error as exc:
         if str(exc) != "profile_not_found":
             raise
         # The saved profile is gone from ~/.aws/config: choose another one instead of failing.
-        typer.echo()
         ui.warn(f"The {literal(info['profile'])} profile is no longer in ~/.aws/config.")
         change_profile(info, policy)
-        offer_new_agents(configured(info.get("clients")), agent, skip)
-        return
-    clients = info.get("clients") or []
-    if not shown:
-        summary(who, home, policy, clients)
-    if info.get("private"):
-        offer_cache_migration()
+        replaced = True
     else:
-        offer_move(info["profile"], home, quiet=True)
-    current = configured(clients)
-    selected, plans = current, {}
+        if info.get("private"):
+            offer_cache_migration()
+        else:
+            offer_move(info["profile"], info["home"], quiet=True)
+    current = configured(info.get("clients"))
     fresh = [] if agent or skip else unconnected(current)
     if fresh:
-        # A new agent config would otherwise stay hidden behind the Agents menu.
-        names = ", ".join(integrations.label(n) for n in fresh)
-        typer.echo(f"\n  Not connected yet: {names}")
-        selected, plans = agents(current, extra=fresh)
+        # A new agent config would otherwise stay hidden behind the Agents row.
+        ui.warn(f"Not connected yet: {', '.join(integrations.label(n) for n in fresh)}")
+        selected = change_agents(current, extra=fresh)
         skipped([n for n in fresh if n not in selected])
-        choice = None
-    elif agent or skip:
-        choice = 3 if agent else 0
-    else:
-        choice = ui.choose(
-            "What do you want to change?", ["Nothing", "AWS profile", "Decisions", "Agents"]
-        )
-    if choice == 1:
-        change_profile(info, policy)
-    elif choice == 2:
-        decisions(who["Account"], home)
-    elif choice == 3:
-        selected, plans = agents(current, agent)
-    if plans or any(n in MANUAL for n in selected if n not in current):
-        typer.echo()
-        connected(selected, plans)
-    finish(selected)
+    elif agent:
+        change_agents(current, agent)
+    elif not (skip or replaced):
+        settings()
+    info = rpc("status")
+    ui.gap()
+    ui.facts(state(info, safe_policy()))
+    finish(configured(info.get("clients")))
+
+
+def settings():
+    """The current setup is the menu. It starts on Done, so Enter alone changes nothing."""
+    while True:
+        info, policy = rpc("status"), safe_policy()
+        rows = state(info, policy)
+        choice, _ = ui.menu([*rows, ("Done", "")], start=len(rows))
+        if choice == 0:
+            change_profile(info, policy)
+        elif choice == 1:
+            who = info.get("principal") or info["saved_principal"]
+            decisions(who["Account"], info["home"])
+        elif choice == 2:
+            change_agents(configured(info.get("clients")))
+        else:
+            return
 
 
 def setup(agent, skip):
     interactive()
-    ui.title("Narrowkey setup")
+    ui.title(f"Narrowkey {__version__}")
     info, registered = ensure_service()
-    shown = False
     if info.get("build") != BUILD:
-        policy = safe_policy()
-        saved = info.get("saved_principal")
-        if saved and policy:
-            summary(saved, info["home"], policy, info.get("clients"))
-            shown = True
-        typer.echo()
         if not ui.confirm("Restart Narrowkey to use the new version? Active tasks end.", True):
             raise Error("restart_declined")
         info = restart()
         ui.done("Narrowkey restarted")
     policy = safe_policy()
     if info.get("saved_principal") and info.get("profile") and policy:
-        rerun(info, policy, agent, skip, shown)
+        rerun(info, policy, agent, skip)
     else:
         first_run(agent, skip, registered)
 
@@ -609,7 +643,8 @@ def approve():
     try:
         decide()
     except KeyboardInterrupt, typer.Abort:
-        typer.echo("\n  Stopped. Pending requests were declined.")
+        ui.gap()
+        ui.say("Stopped. Pending requests were declined.")
 
 
 def decide():
@@ -618,36 +653,51 @@ def decide():
         result = request(sock, "pair", {})
         require(result.get("paired"), result.get("error", "not_paired"))
         ui.title("Narrowkey approvals")
-        typer.echo("  Requests from the terminal and other apps appear here. Ctrl-C to stop.")
         while True:
-            msg = request(sock, "next", {})
-            if not msg:
-                time.sleep(0.5)
-                continue
+            with ui.working("Waiting for requests"):
+                while not (msg := request(sock, "next", {})):
+                    time.sleep(0.5)
             require("nonce" in msg, "owner_offline")
             view = describe(msg)
-            ui.title(view.title)
-            typer.echo(view.body)
-            while True:
-                choice = ui.choose("Decision", ["Deny", view.accept, "Show details"])
-                if choice != 2:
-                    break
-                typer.echo(view.details)
-            allow = choice == 1
-            answer = {"nonce": msg["nonce"], "request_id": msg["request_id"], "allow": allow}
-            if allow and msg.get("versions_required"):
-                answer["versions"] = {
-                    a: typer.prompt(f"  {a} ({label})")
-                    for a, label in msg["versions_required"].items()
-                }
-            if not request(sock, "answer", answer).get("recorded"):
-                typer.echo("  The request expired before your decision.")
+            with ui.folding():
+                allow = verdict(view, msg)
+                answer = {"nonce": msg["nonce"], "request_id": msg["request_id"], "allow": allow}
+                if allow and msg.get("versions_required"):
+                    answer["versions"] = {
+                        a: ui.ask(f"{literal(a)} ({literal(label)}):", default=None)
+                        for a, label in msg["versions_required"].items()
+                    }
+                # The broker decides on time. A late answer never counts.
+                recorded = allow is not None and request(sock, "answer", answer).get("recorded")
+            if not recorded:
+                mark, word = ui.WARN, "Expired"
+            else:
+                mark, word = (ui.OK, "Approved") if allow else (ui.BAD, "Denied")
+            who = msg.get("client_name")
+            ui.entry(mark, word, view.headline or view.title, literal(who) if who else "")
+
+
+def verdict(view, msg):
+    """Print the whole request, then ask. Return None if nobody answers in time."""
+    ui.title(f"{view.title}: {view.headline}" if view.headline else view.title)
+    ui.facts(view.table)
+    for note in view.notes:
+        ui.gap()
+        ui.warn(note)
+    # One second more, so that the broker has dropped the request when the menu closes.
+    until = datetime.fromisoformat(msg["expires"]).timestamp() + 1
+    choices = ["Deny", view.accept, "Show details"]
+    while True:
+        choice, _ = ui.menu([(c, "") for c in choices], fresh=True, until=until)
+        if choice != 2:
+            return None if choice is None else choice == 1
+        ui.gap()
+        ui.say(view.details)
 
 
 def login():
     interactive()
     info, _ = ensure_service()
     require(info.get("profile") and info.get("home"), "run_setup_first")
-    who = sign_in(info["profile"], info["home"], info.get("private", False))
-    summary(who, info["home"])
-    typer.echo(f"\n  {TRUST_NOTE}")
+    signed_in(sign_in(info["profile"], info["home"], info.get("private", False)))
+    ui.warn(TRUST_NOTE)

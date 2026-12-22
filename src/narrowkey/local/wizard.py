@@ -8,7 +8,6 @@ from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 
 import botocore.session
-import typer
 
 from . import custody, ui
 from .iam import regions
@@ -71,11 +70,11 @@ def portal_region(output):
     return None
 
 
-def new_profile(heading=True):
+def new_profile():
     """Create a named profile with the interactive SSO wizard or console login."""
-    if heading:
-        ui.title("AWS profile")
-    method = ui.choose("How do you sign in?", ["AWS access portal (SSO)", "AWS console"])
+    method = ui.choose(
+        "How do you sign in?", ["AWS access portal (SSO)", "AWS console"], label="Sign-in"
+    )
     session = botocore.session.get_session()
     taken = set(session.available_profiles)
     sessions = session.full_config.get("sso_sessions", {}) if method == 0 else {}
@@ -86,7 +85,9 @@ def new_profile(heading=True):
             private_session = custody.values(moved["section"]).get("sso_session")
     while True:
         default = None if "narrowkey" in taken else "narrowkey"
-        name = typer.prompt("  Name for the new profile", default=default).strip()
+        name = ui.ask(
+            "Name for the new profile", default=default, show_default=bool(default), suffix=": "
+        )
         require(NAME.fullmatch(name) and not name.startswith("-"), "invalid_profile")
         if name in taken or name == private_session:
             ui.warn("That profile or private session already exists. Choose a different name.")
@@ -118,7 +119,7 @@ def new_profile(heading=True):
 def console_login(name):
     """Keep AWS console login output inside the setup layout."""
     region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "us-east-1"
-    typer.echo("  Opening the browser to sign in…")
+    ui.say("Opening the browser to sign in…")
     command = [aws_cli(), "login", "--profile", name, "--region", region, "--no-cli-pager"]
     output = []
     with subprocess.Popen(  # noqa: S603  # nosec B603
@@ -131,7 +132,7 @@ def console_login(name):
         for line in process.stdout or ():
             output.append(line.rstrip())
             for link in URL.findall(line):
-                ui.row("", typer.style(link, dim=True), 4)
+                ui.command(f"    {link}")
     if process.returncode != 0:
         last = next((line for line in reversed(output) if line.strip()), "")
         if last:
@@ -145,7 +146,11 @@ def profile_choice():
     names = sorted(found, key=lambda name: (name != preferred, name))
     if not names:
         return new_profile()
-    index = ui.choose("AWS profile", [*names, "Sign in to another account"])
+    index = ui.choose(
+        "Which AWS profile should Narrowkey use?",
+        [*names, "Sign in to another account"],
+        label="AWS profile",
+    )
     if index == len(names):
         return new_profile()
     return names[index], found[names[index]].get("region")
@@ -153,7 +158,7 @@ def profile_choice():
 
 def policy_file(account, home):
     while True:
-        path = Path(typer.prompt("  Policy file")).expanduser()
+        path = Path(ui.ask("Policy file", default=None, suffix=": ")).expanduser()
         try:
             require(path.is_file() and path.stat().st_size <= 65536, "invalid_policy_file")
             text = path.read_text()
@@ -172,6 +177,7 @@ def proposal(account, home):
     mode = ui.choose(
         "How should Narrowkey decide requests?",
         ["Ask me each time", "Configure custom rules"],
+        label="Decisions",
     )
     if mode == 1:
         return policy_file(account, home)

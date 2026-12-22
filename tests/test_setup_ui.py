@@ -15,6 +15,7 @@ import typer
 from botocore.credentials import ReadOnlyCredentials
 from typer.testing import CliRunner
 
+from narrowkey import __version__
 from narrowkey.cli import app
 from narrowkey.local import BUILD, custody, integrations, provider, setup, transport, ui, wizard
 from narrowkey.local.broker import Broker
@@ -29,7 +30,7 @@ WHO = {
 }
 TERMINAL = (42, "ttys001")
 AGENT = (43, "??")
-ENTER, DOWN, SPACE = "\r", "\x1b[B", " "
+ENTER, DOWN, UP, SPACE = "\r", "\x1b[B", "\x1b[A", " "
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -72,6 +73,7 @@ def broker(tmp_path, monkeypatch):
         lambda: {"narrowkey": {"login_session": "x"}, "work": {"sso_session": "y"}},
     )
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("COLUMNS", "200")  # wrapping has its own tests
     monkeypatch.delenv("AWS_PROFILE", raising=False)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("CODEX_HOME", raising=False)
@@ -106,26 +108,21 @@ def test_first_run_transcript(broker, monkeypatch, tmp_path):
     result, out = run(input="\n")
     assert result.exit_code == 0, out
     expected = [
-        "Narrowkey setup",
-        "AWS profile",
-        "✓ narrowkey",
-        "AWS account       123456789012",
-        "Role              Investigator",
-        "Regions           Any",
-        "Local protection  Development",
-        "Apps running as you can still use this profile directly.",
-        "How should Narrowkey decide requests?",
-        "✓ Ask me each time",
-        "Agent integrations",
-        "✓ Codex, T3 Code",
+        f"Narrowkey {__version__}",
+        "✓ AWS profile     narrowkey",
+        "✓ AWS account     123456789012 / Investigator",
+        "! Protection      Development",
+        "! Apps running as you can still use this profile directly.",
+        "✓ Decisions       Ask me each time",
+        "✓ Agents          Codex, T3 Code",
         "~/.codex/config.toml, ~/.agents/skills/narrowkey/SKILL.md",
         "Apply? [Y/n]",
         "✓ Narrowkey starts when you sign in",
         "✓ Codex connected",
         "! Add this MCP server in T3 Code settings:",
-        "      ",
+        "    ",
         "mcp --client t3-code",
-        "Setup complete",
+        "✓ Setup complete",
         "You approve in the conversation.",
     ]
     position = 0
@@ -163,15 +160,13 @@ def test_rerun_keeps_everything(broker, monkeypatch):
     result, out = run()
     assert result.exit_code == 0, out
     for text in (
-        "AWS account       123456789012",
-        "Decisions         Ask me each time",
-        "Agents            Codex",
-        "What do you want to change?",
-        "✓ Nothing",
+        "AWS account     123456789012 / Investigator",
+        "Decisions       Ask me each time",
+        "Agents          Codex",
         "Setup complete",
     ):
         assert text in out
-    for absent in ("✓ narrowkey", "How should", "Opening the browser", "Restart Narrowkey"):
+    for absent in ("AWS profile", "✓ Decisions", "Opening the browser", "Restart Narrowkey"):
         assert absent not in out
     assert broker.policy is policy
     assert broker.login
@@ -194,9 +189,8 @@ def test_upgrade_asks_before_restart(broker, monkeypatch):
     result, out = run(input="\n")
     assert result.exit_code == 0, out
     assert restarted
-    summary = out.index("AWS account")
     question = out.index("Restart Narrowkey to use the new version? Active tasks end. [Y/n]")
-    assert summary < question < out.index("✓ Narrowkey restarted") < out.index("What do you want")
+    assert question < out.index("✓ Narrowkey restarted") < out.index("AWS account")
 
     restarted.clear()
     result, out = run(input="n\n")
@@ -242,7 +236,7 @@ def test_profile_choice_offers_new_sign_in(monkeypatch, tmp_path):
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "missing"))
     monkeypatch.setenv("AWS_PROFILE", "work")
 
-    def select(title, choices):
+    def select(title, choices, *, label):
         assert choices == ["work", "demo", "Sign in to another account"]
         return 0
 
@@ -310,7 +304,7 @@ def test_grant_shows_all_targets_and_escapes_untrusted_claims():
 
 def test_multiselect_keyboard(monkeypatch):
     keys(monkeypatch, SPACE, DOWN, DOWN, SPACE, ENTER)
-    assert ui.choose("Agents", ["Codex", "Claude Code", "Gemini CLI"], multiple=True) == [0, 2]
+    assert ui.choose("Agents", ["A", "B", "C"], label="Agents", multiple=True) == [0, 2]
 
 
 def test_managed_entry_is_updated_and_foreign_entry_kept(monkeypatch, tmp_path):
@@ -394,7 +388,12 @@ def test_status_in_terminal(broker, monkeypatch):
     monkeypatch.setattr(cli, "rpc", lambda op, **kw: broker.dispatch(op, kw, AGENT))
     monkeypatch.setattr(cli, "terminal", lambda: True)
     out = ANSI.sub("", CliRunner().invoke(app, ["status"]).output)
-    for text in ("AWS account       123456789012", "Signed in         Yes", "Terminal"):
+    for text in (
+        "✓ Service         Running",
+        "✓ AWS account     123456789012",
+        "✓ Access          Open",
+        "! Protection      Development",
+    ):
         assert text in out
     assert "{" not in out
 
@@ -592,11 +591,13 @@ def test_clearing_an_agent_disconnects_it(broker, monkeypatch, tmp_path):
     keys(monkeypatch, ENTER, ENTER, ENTER)
     assert run(input="\n")[0].exit_code == 0
     assert broker.trusted() == {"codex", "gemini"}
-    keys(monkeypatch, *[DOWN] * 3, ENTER, SPACE, ENTER)  # Agents, then clear Codex
+    # The menu starts on Done, below Agents. Clear Codex, then choose Done.
+    keys(monkeypatch, UP, ENTER, SPACE, ENTER, ENTER)
     result, out = run()
     assert result.exit_code == 0, out
-    assert "Agents            Codex, Gemini CLI" in out
-    assert "✓ Codex disconnected\n\nSetup complete" in out
+    assert "✓ Agents          Gemini CLI" in out
+    assert "✓ Codex disconnected\n" in out
+    assert "\n  Agents          Gemini CLI\n" in out
     assert broker.trusted() == {"gemini"}
     assert "narrowkey" not in (tmp_path / "home/.codex/config.toml").read_text()
 
@@ -627,7 +628,7 @@ def test_other_claude_config_folder_is_listed_and_configured(broker, monkeypatch
     keys(monkeypatch, ENTER, ENTER, ENTER)
     result, out = run(input="\n")
     assert result.exit_code == 0, out
-    assert "✓ Claude Code (~/.claude-personal)" in out
+    assert "✓ Agents          Claude Code (~/.claude-personal)" in out
     assert "~/.claude-personal/.claude.json, ~/.claude-personal/skills/narrowkey/SKILL.md" in out
     entry = json.loads((personal / ".claude.json").read_text())["mcpServers"]["narrowkey"]
     assert entry["args"][-2:] == ["--client", "claude-code"]
@@ -767,16 +768,14 @@ def test_rerun_offers_a_new_agent_config_once(broker, monkeypatch, tmp_path):
     keys(monkeypatch, ENTER)  # accept the picker with the new config preselected
     result, out = run(input="\n")
     assert result.exit_code == 0, out
-    assert "Agents            Codex" in out
     assert "Not connected yet: Claude Code (~/.claude-personal)" in out
-    assert "✓ Codex, Claude Code (~/.claude-personal)" in out
+    assert "✓ Agents          Codex, Claude Code (~/.claude-personal)" in out
     assert "✓ Claude Code (~/.claude-personal) connected" in out
     assert "  Claude Code (~/.claude-personal)  ~/.claude-personal/.claude.json" in out
-    assert "What do you want to change?" not in out
     assert "narrowkey" in (personal / ".claude.json").read_text()
     keys(monkeypatch, ENTER)
     result, out = run()
-    assert "Agents            Codex, Claude Code (~/.claude-personal)" in out
+    assert "  Agents          Codex, Claude Code (~/.claude-personal)" in out
     assert "Not connected yet" not in out
 
 
@@ -793,7 +792,6 @@ def test_cleared_new_config_is_not_offered_again(broker, monkeypatch, tmp_path):
     result, out = run()
     assert result.exit_code == 0, out
     assert "Not connected yet" not in out
-    assert "What do you want to change?" in out
 
 
 def test_rerun_with_a_deleted_profile_offers_the_picker(broker, monkeypatch):
@@ -813,7 +811,7 @@ def test_rerun_with_a_deleted_profile_offers_the_picker(broker, monkeypatch):
     result, out = run()
     assert result.exit_code == 0, out
     assert "! The narrowkey profile is no longer in ~/.aws/config." in out
-    assert "✓ work" in out
+    assert "✓ AWS profile     work" in out
     assert "Setup complete" in out
     assert "Traceback" not in out
     assert broker.dispatch("status", {}, AGENT)["profile"] == "work"
@@ -860,7 +858,8 @@ echo "Updated profile $3 to use arn credentials."
 
 @pytest.mark.parametrize("fail", [False, True])
 def test_new_profile_keeps_aws_login_output_in_layout(monkeypatch, tmp_path, capsys, fail):
-    monkeypatch.setattr(ui, "choose", lambda *args: 1)
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setattr(ui, "choose", lambda *args, **kwargs: 1)
     monkeypatch.setattr(custody, "moved", lambda: None)
     fake = tmp_path / "aws"
     fake.write_text(FAKE_AWS)
@@ -886,7 +885,7 @@ def test_new_profile_keeps_aws_login_output_in_layout(monkeypatch, tmp_path, cap
     assert "      https://signin.aws.amazon.com/v1/authorize?code=fake" in out
     for noise in ("Attempting to open", "Updated profile", "region missing"):
         assert noise not in out
-    for line in out.splitlines()[2:]:  # after the "AWS profile" heading
+    for line in out.splitlines():
         assert not line or line.startswith("  "), line
     if fail:
         assert "  ✗ aws: [ERROR]: An error occurred (AccessDenied) when logging in" in out
@@ -919,10 +918,10 @@ def test_doctor_in_terminal(broker, monkeypatch, tmp_path):
     monkeypatch.setattr(integrations, "check", lambda: ["create_task"] * 6)
     out = ANSI.sub("", CliRunner().invoke(app, ["doctor"]).output)
     for text in (
-        "AWS account       123456789012",
-        "Agent tools       6 available",
-        "AWS variables     AWS_DEFAULT_PROFILE",
-        "Agents can read   ~/.aws/config",
+        "✓ AWS account     123456789012 / Investigator",
+        "✓ Agent tools     6 available",
+        "! AWS variables   AWS_DEFAULT_PROFILE",
+        "! Readable files  ~/.aws/config",
         "! Apps running as you can still use this profile directly.",
     ):
         assert text in out
@@ -939,8 +938,8 @@ def test_preview_lists_every_selected_agent(broker, monkeypatch, tmp_path):
     keys(monkeypatch, ENTER)  # accept the picker: Codex and the new Gemini CLI
     result, out = run(input="\n")
     assert result.exit_code == 0, out
-    assert "  Codex             ~/.codex/config.toml\n" in out
-    assert "  Gemini CLI        ~/.gemini/settings.json, ~/.gemini/skills/narrowkey/SKILL.md" in out
+    assert "  Codex           ~/.codex/config.toml\n" in out
+    assert "  Gemini CLI      ~/.gemini/settings.json, ~/.gemini/skills/narrowkey/SKILL.md" in out
 
 
 def test_form_has_no_fields_and_accept_approves():
@@ -1041,7 +1040,7 @@ def test_sso_profile_creation(monkeypatch, tmp_path, outcome):
     names = iter(["other", "narrowkey", "work"])
     monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: next(names))
 
-    def choose(title, choices):
+    def choose(title, choices, *, label):
         assert choices == ["AWS access portal (SSO)", "AWS console"]
         return 0
 
@@ -1180,7 +1179,7 @@ def test_region_falls_back_to_manual_entry(monkeypatch):
     ],
 )
 def test_sso_accepts_only_standard_defaults(monkeypatch, capsysbinary, prompt, expected):
-    monkeypatch.setattr(ui, "choose", lambda *_: 0)
+    monkeypatch.setattr(ui, "choose", lambda *_, **__: 0)
     monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: "work")
     monkeypatch.setattr(custody, "moved", lambda: None)
     monkeypatch.setattr(wizard, "aws_cli", lambda: "aws")
@@ -1341,7 +1340,7 @@ def test_switch_keeps_old_private_until_success(broker, monkeypatch, tmp_path, f
 @pytest.mark.parametrize("reuse", [False, True])
 def test_confirm_existing_sso_session(broker, tmp_path, monkeypatch, reuse):
     sso_home(tmp_path)
-    monkeypatch.setattr(ui, "choose", lambda *_: 0)
+    monkeypatch.setattr(ui, "choose", lambda *_, **__: 0)
     names = iter(["corp", "fresh"])
     monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: next(names))
     confirm = Mock(return_value=reuse)

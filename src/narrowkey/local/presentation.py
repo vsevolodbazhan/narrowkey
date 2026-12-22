@@ -31,10 +31,43 @@ def policy_mode(policy):
 
 @dataclass
 class Decision:
+    """Rows hold (label, value). A list value is one permission in parts."""
+
     title: str
     accept: str
-    body: str
+    headline: str
+    rows: list
+    notes: list
     details: str
+
+    @property
+    def body(self):
+        """Plain text for approval forms in clients."""
+        lines = []
+        for key, value in self.rows:
+            text = ", ".join(value) if isinstance(value, list) else value
+            if text is None:
+                lines.append(key)
+            elif key is None:
+                lines.append(f"  {text}")
+            else:
+                lines.append(f"{key:<{WIDTH}}{text}".rstrip())
+        return "\n\n".join(p for p in [self.headline, "\n".join(lines), *self.notes] if p)
+
+    @property
+    def table(self):
+        """Rows for the terminal. A lone permission gets one line for each part."""
+        rows = []
+        group = ""
+        alone = sum(isinstance(value, list) for _, value in self.rows) == 1
+        for key, value in self.rows:
+            if value is None:
+                group = key
+                continue
+            text = ("\n" if alone else ", ").join(value) if isinstance(value, list) else value
+            rows.append((group if key is None else key, text))
+            group = ""
+        return rows
 
 
 WIDTH = 11
@@ -58,18 +91,19 @@ def duration(seconds):
 
 
 def access(st):
+    """One permission in parts: action, targets, region and any folder limit."""
     targets = [*st.get("resources", []), *st.get("generated_resources", [])]
     shown = [("all resources" if arn == "*" else literal(arn)) for arn in targets or ["*"]]
-    text = f"{literal(st['actions'][0])}, {', '.join(shown)}, {literal(st['region'])}"
+    parts = [literal(st["actions"][0]), ", ".join(shown), literal(st["region"])]
     if st.get("delimiter") and st.get("subfolders"):
         where = literal(st["prefix"]) if st.get("prefix") else "the bucket"
-        text += f", one level at a time, anywhere in {where}"
+        parts.append(f"one level at a time, anywhere in {where}")
     elif st.get("delimiter"):
         where = f"in {literal(st['prefix'])}" if st.get("prefix") else "at the bucket root"
-        text += f", one level {where}"
+        parts.append(f"one level {where}")
     elif st.get("prefix"):
-        text += f", prefix {literal(st['prefix'])}"
-    return text
+        parts.append(f"prefix {literal(st['prefix'])}")
+    return parts
 
 
 def describe(message, inline=False):
@@ -83,7 +117,7 @@ def describe(message, inline=False):
     notes = []
 
     def add(key, value, raw=False):
-        rows.append(f"{key:<{WIDTH}}{value if raw else literal(value)}".rstrip())
+        rows.append((key, value if raw else literal(value)))
 
     def account():
         if identity:
@@ -119,9 +153,11 @@ def describe(message, inline=False):
         if d.get("allow_model_reads"):
             notes.append("Approved object contents can be sent to the model.")
         for name in request.get("ceiling", []):
-            scope(request["permissions"][name], f"Set {name}"[: WIDTH - 1])
+            scope(request["permissions"][name], literal(f"Set {name}"[: WIDTH - 1]))
         for rule in request.get("rules", []):
-            target = rule["permissions"] if "permissions" in rule else access(rule)
+            target = (
+                literal(rule["permissions"]) if "permissions" in rule else ", ".join(access(rule))
+            )
             add("Rule", f"{literal(rule['decision'])}: {target}", True)
         if message.get("current_policy"):
             notes.append("These rules replace the current policy. Check removed restrictions.")
@@ -145,8 +181,8 @@ def describe(message, inline=False):
             for label, wanted in (("Needs approval", True), ("Already allowed", False)):
                 group = [st for i, st in enumerate(statements) if (i in blocked) == wanted]
                 if group:
-                    rows.append(label)
-                    rows.extend("  " + access(st) for st in group)
+                    rows.append((label, None))
+                    rows.extend((None, access(st)) for st in group)
         add("Reason", request["justification"])
         if task:
             add("Task", task["goal"])
@@ -195,6 +231,6 @@ def describe(message, inline=False):
             f"{literal(source)} (PID {message['pid']})" if source else f"PID {message['pid']}",
             True,
         )
-    body = "\n\n".join(part for part in [headline, "\n".join(rows), *notes] if part)
     details = {k: v for k, v in message.items() if k not in {"nonce", "request_id"}}
-    return Decision(title, accept, body, json.dumps(details, indent=2, ensure_ascii=True))
+    text = json.dumps(details, indent=2, ensure_ascii=True)
+    return Decision(title, accept, headline, rows, notes, text)
