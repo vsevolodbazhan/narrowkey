@@ -122,15 +122,15 @@ narrowkey setup
 
 After an upgrade, setup asks to restart the service. A restart ends active tasks and keeps your settings.
 
-Before removing the package, run `narrowkey uninstall` in an interactive terminal:
+To undo setup, run `narrowkey uninstall` in an interactive terminal and enter `y` at the prompt.
+This stops the service and removes the MCP entries and skills that setup added.
+Narrowkey keeps skills and entries that you changed. Remove any MCP server you added by hand, for example in T3 Code.
 
-```sh
-narrowkey uninstall
-uv tool uninstall narrowkey
-```
+If setup moved an AWS profile, uninstall puts it back in `~/.aws/config`. Agents can use that profile directly again.
+Narrowkey clears the saved login, trusted agents and setup choices. It keeps the policy and audit history.
+The next setup asks you to choose a profile, rules and agents again.
 
-Uninstall stops the service, removes managed integrations, and puts a moved AWS profile back in `~/.aws/config`.
-It keeps your audit history.
+To remove the package too, run `uv tool uninstall narrowkey` after `narrowkey uninstall`.
 
 The Docker launcher from version 0.1 is not part of this release.
 To keep using it, pin `narrowkey==0.1.*` and read the [v0.1 documentation](https://github.com/vsevolodbazhan/narrowkey/tree/v0.1.0#readme).

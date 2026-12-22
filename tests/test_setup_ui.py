@@ -11,7 +11,7 @@ import typer
 from typer.testing import CliRunner
 
 from narrowkey.cli import app
-from narrowkey.local import BUILD, custody, integrations, provider, setup, ui, wizard
+from narrowkey.local import BUILD, custody, integrations, provider, setup, transport, ui, wizard
 from narrowkey.local.broker import Broker
 from narrowkey.local.presentation import describe
 from narrowkey.local.schema import Error
@@ -33,7 +33,9 @@ LOGINS: list[dict] = []
 
 @pytest.fixture
 def broker(tmp_path, monkeypatch):
-    b = Broker(tmp_path / "journal.sqlite")
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    b = Broker(state / "journal.sqlite")
     logins = LOGINS
     logins.clear()
 
@@ -57,10 +59,8 @@ def broker(tmp_path, monkeypatch):
     monkeypatch.setattr(setup, "ensure_service", lambda: (b.dispatch("status", {}, AGENT), True))
     monkeypatch.setattr(integrations, "check", lambda: [])
     monkeypatch.setattr(integrations, "installed", lambda name: False)
-    monkeypatch.setattr(integrations, "STATE", tmp_path / "state")
-    monkeypatch.setattr(custody, "STATE", tmp_path / "state")
-    monkeypatch.setattr(setup, "STATE", tmp_path / "state")
-    (tmp_path / "state").mkdir(exist_ok=True)
+    for module in (integrations, custody, setup, transport):
+        monkeypatch.setattr(module, "STATE", state)
     monkeypatch.setattr(
         wizard,
         "profiles",
@@ -449,6 +449,111 @@ def test_uninstall_removes_entry_after_other_edits(monkeypatch, tmp_path):
     settings.write_text(json.dumps(data))
     assert integrations.remove() == []
     assert json.loads(settings.read_text()) == {"mcpServers": {}, "numStartups": 7}
+
+
+def test_uninstall_undoes_setup_and_keeps_audit_and_policy(broker, monkeypatch, tmp_path):
+    home, token = aws_home(tmp_path)
+    monkeypatch.delenv("AWS_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("AWS_LOGIN_CACHE_DIRECTORY", raising=False)
+    keys(monkeypatch, ENTER, ENTER)
+    result, out = run("--agents", "codex", input="y\ny\n")
+    assert result.exit_code == 0, out
+    broker.set_clients(["codex", "t3-code"])
+    setup.skipped(["gemini"])
+    policy = broker.get("policy")
+    events = broker.db.execute("SELECT * FROM events").fetchall()
+    config, skill = integrations.paths("codex")
+    assert skill.is_file()
+    assert custody.moved()
+
+    result = CliRunner().invoke(app, ["uninstall"], input="\n")
+    assert result.exit_code == 1
+    assert "skills" in result.output
+    assert skill.is_file()
+    assert custody.moved()
+    assert not broker.shutdown_after
+    assert broker.trusted() == {"codex", "t3-code"}
+
+    result = CliRunner().invoke(app, ["uninstall"], input="y\n")
+    assert result.exit_code == 0, result.output
+    assert "T3 Code" in result.output
+    assert "by hand" in result.output
+    assert "narrowkey" not in config.read_text()
+    assert not skill.parent.exists()
+    assert not integrations.managed()
+    assert not custody.moved()
+    assert (home / ".aws/login/cache" / token).is_file()
+    assert "[profile narrowkey]" in (home / ".aws/config").read_text()
+    assert broker.shutdown_after
+    assert not broker.get("login")
+    assert not broker.trusted()
+    assert not setup.skipped()
+    assert policy
+    assert broker.get("policy") == policy
+    assert events
+    assert broker.db.execute("SELECT * FROM events").fetchall() == events
+
+
+def test_uninstall_offline_keeps_custom_skills_and_can_repeat(broker, monkeypatch):
+    def offline(op):
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(setup, "owner", offline)
+    setup.kept("work")
+    broker.set_clients(["gemini"])
+    broker.put("login", {"profile": "work"})
+    _, custom = integrations.paths("gemini")
+    custom.parent.mkdir(parents=True)
+    custom.write_text("pre-existing")
+    for name in ("gemini", "claude-code", "opencode", "claude-code:~/.claude-personal"):
+        integrations.install(name, integrations.plan(name))
+    _, edited = integrations.paths("claude-code")
+    edited.write_text("mine")
+    _, linked = integrations.paths("opencode")
+    linked.unlink()
+    linked.symlink_to(integrations.SKILL)
+    _, managed = integrations.paths("claude-code:~/.claude-personal")
+    sibling = managed.with_name("notes.md")
+    sibling.write_text("keep")
+
+    for i in range(2):
+        result = CliRunner().invoke(app, ["uninstall"], input="yes\n")
+        assert result.exit_code == 0, result.output
+        if not i:
+            assert integrations.short(edited) in result.output
+            assert integrations.short(linked) in result.output
+        assert not managed.exists()
+        assert sibling.read_text() == "keep"
+        assert edited.read_text() == "mine"
+        assert linked.is_symlink()
+        assert custom.read_text() == "pre-existing"
+        assert not broker.get("login")
+        assert not broker.trusted()
+        assert not setup.kept()
+
+
+def test_uninstall_leaves_incompatible_journal_intact(broker):
+    broker.put("schema", 2)
+    broker.set_clients(["codex"])
+    result = CliRunner().invoke(app, ["uninstall"], input="yes\n")
+    assert result.exit_code == 1
+    assert "cannot read the saved settings" in result.output
+    assert broker.trusted() == {"codex"}
+
+
+def test_shared_codex_skill_lasts_until_final_disconnect(broker):
+    first, second = "codex", "codex:~/.codex-work"
+    plans = {n: integrations.plan(n) for n in (first, second)}
+    for name, changes in plans.items():
+        integrations.install(name, changes)
+    _, skill = integrations.paths(first)
+    assert integrations.remove([first]) == []
+    assert skill.is_file()
+    assert integrations.managed() == [second]
+    result = CliRunner().invoke(app, ["uninstall"], input="yes\n")
+    assert result.exit_code == 0, result.output
+    assert not skill.parent.exists()
+    assert not integrations.managed()
 
 
 def test_claude_desktop_is_configured_automatically(monkeypatch, tmp_path):

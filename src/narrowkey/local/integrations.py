@@ -363,11 +363,16 @@ def plan(instance):
 def install(instance, changes):
     tracked = manifest(instance)
     tracked["instance"] = instance
-    path, _ = paths(instance)
+    path, skill = paths(instance)
     written = []
     try:
         for dest, (original, updated) in changes.items():
-            require((dest.read_bytes() if dest.exists() else None) == original, "file_changed")
+            current = dest.read_bytes() if dest.exists() else None
+            if dest == skill and current == updated and not dest.is_symlink():
+                # Another Codex instance in this setup may have installed the shared skill.
+                # Leave its ownership record with the instance that wrote it.
+                continue
+            require(current == original, "file_changed")
             write(dest, updated)
             written.append(dest)
             if dest == path:
@@ -393,37 +398,48 @@ def canonical(agent):
     return name + (":" + agent.split(":", 1)[1] if ":" in agent else "")
 
 
+def remove_skill(skill, digest, remaining, kept):
+    """Keep a shared skill tracked until its last agent config is disconnected."""
+    for other in remaining:
+        if paths(other)[1] == skill:
+            tracked = manifest(other)
+            tracked["files"].setdefault(short(skill), digest)
+            write(record(other), dumps(tracked).encode())
+            return
+    if skill.is_symlink() or skill.parent.is_symlink():
+        kept.append(skill)
+    elif skill.is_file():
+        if hashlib.sha256(skill.read_bytes()).hexdigest() != digest:
+            kept.append(skill)
+            return
+        skill.unlink()
+        if not any(skill.parent.iterdir()):
+            skill.parent.rmdir()
+
+
 def remove(names=None):
     """Undo what setup added. Keep files and entries that the user changed since."""
     kept = []
-    for instance in managed() if names is None else names:
+    instances = managed()
+    remaining = [] if names is None else [n for n in instances if n not in names]
+    for instance in instances if names is None else names:
         if not record(instance).is_file():
             continue
         tracked = manifest(instance)
         path, skill = paths(instance)
         written = tracked["entries"].get(short(path))
-        if written is not None and path.is_file() and not path.is_symlink():
+        if written is not None and path.is_symlink():
+            kept.append(path)
+        elif written is not None and path.is_file():
             try:
                 updated = unconfig(path.read_bytes(), instance, written)
-            except Error, ValueError:
+            except Error, ValueError, AttributeError:
                 updated = None
             if updated is None:
                 kept.append(path)
             else:
                 write(path, updated)
-        shared = (
-            any(
-                short(skill) in manifest(other)["files"] for other in managed() if other != instance
-            )
-            if skill
-            else False
-        )
-        if skill and short(skill) in tracked["files"] and skill.is_file() and not shared:
-            if hashlib.sha256(skill.read_bytes()).hexdigest() == tracked["files"][short(skill)]:
-                skill.unlink()
-                if not any(skill.parent.iterdir()):
-                    skill.parent.rmdir()
-            else:
-                kept.append(skill)
+        if skill and short(skill) in tracked["files"]:
+            remove_skill(skill, tracked["files"][short(skill)], remaining, kept)
         record(instance).unlink()
     return kept
