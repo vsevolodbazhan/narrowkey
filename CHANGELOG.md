@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.4.0](https://github.com/vsevolodbazhan/narrowkey/compare/v0.3.0...v0.4.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** redesign terminal screens, menus and help ([#10](https://github.com/vsevolodbazhan/narrowkey/issues/10))
+* **cli:** status --task, status --request, grants, audit, lock, close, logout, resume, unlock, catalog and policy print a readable screen in a terminal. Add --json for JSON there. Piped output is still JSON. In a terminal, resume, unlock and catalog refresh wait for the decision.
+
+### Features
+
+* **cli:** redesign terminal screens, menus and help ([be8cac6](https://github.com/vsevolodbazhan/narrowkey/commit/be8cac6b1051eb03afaca84b7e36d48f58d04f9f))
+* **cli:** redesign terminal screens, menus and help ([#10](https://github.com/vsevolodbazhan/narrowkey/issues/10)) ([de7e591](https://github.com/vsevolodbazhan/narrowkey/commit/de7e591f15ddd1f4868f7210623d1afd4cfc31e7))
+* **setup:** let a new sign-in replace the profile Narrowkey holds ([3fce763](https://github.com/vsevolodbazhan/narrowkey/commit/3fce763d6dad766ea3ad73952f8400841e1e0a2d))
+
+
+### Documentation
+
+* describe the new terminal screens and json output ([05ffdeb](https://github.com/vsevolodbazhan/narrowkey/commit/05ffdebf778646a752435cd1b6fd98864dfd6809))
+
 ## [0.3.0](https://github.com/vsevolodbazhan/narrowkey/compare/v0.2.0...v0.3.0) (2026-12-22)
 
 
