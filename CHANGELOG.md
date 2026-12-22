@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/vsevolodbazhan/narrowkey/compare/v0.2.0...v0.3.0) (2026-12-22)
+
+
+### Features
+
+* **setup:** support AWS IAM Identity Center sign-in ([95884b3](https://github.com/vsevolodbazhan/narrowkey/commit/95884b38d9f0066fc75bd83aa9e05faa85bd7914))
+* **setup:** support AWS IAM Identity Center sign-in ([#9](https://github.com/vsevolodbazhan/narrowkey/issues/9)) ([c9d58b3](https://github.com/vsevolodbazhan/narrowkey/commit/c9d58b3a9c990ffc731cf3ecf690d6575bb5ba46))
+
+
+### Bug Fixes
+
+* **setup:** clean up managed skills and saved access on uninstall ([#7](https://github.com/vsevolodbazhan/narrowkey/issues/7)) ([d29a66d](https://github.com/vsevolodbazhan/narrowkey/commit/d29a66de7d19bd8c422e493ae56b5616d38f9ba7))
+
 ## [0.2.0](https://github.com/vsevolodbazhan/narrowkey/compare/v0.1.0...v0.2.0) (2026-12-22)
 
 
