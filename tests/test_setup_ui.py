@@ -1037,6 +1037,7 @@ def test_sso_profile_creation(monkeypatch, tmp_path, outcome):
     monkeypatch.setenv("AWS_CONFIG_FILE", str(config))
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "none"))
     monkeypatch.setattr(custody, "moved", lambda: {"profile": "narrowkey"})
+    monkeypatch.setattr(ui, "confirm", lambda *_: False)  # keep the held narrowkey profile
     names = iter(["other", "narrowkey", "work"])
     monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: next(names))
 
@@ -1426,3 +1427,119 @@ def test_setup_explains_missing_permission(broker, monkeypatch, with_detail):
         assert "profile work" in out
         assert WHO["Account"] in out
         assert "Analytics" in out
+
+
+NEW_LOGIN = "arn:aws:sts::123456789012:assumed-role/Admin/session"
+
+
+@pytest.fixture
+def held(broker, monkeypatch, tmp_path):
+    """Narrowkey holds the narrowkey profile. A new console login writes the same name."""
+    home, token = aws_home(tmp_path)
+    monkeypatch.delenv("AWS_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("AWS_LOGIN_CACHE_DIRECTORY", raising=False)
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "none"))
+    keys(monkeypatch, ENTER, ENTER)
+    assert run("--no-agents", input="\n")[0].exit_code == 0
+    assert custody.moved()["profile"] == "narrowkey"
+    new = home / ".aws/login/cache" / (hashlib.sha256(NEW_LOGIN.encode()).hexdigest() + ".json")
+
+    def console_login(name):
+        with (home / ".aws/config").open("a") as f:
+            f.write(f"\n[profile {name}]\nlogin_session = {NEW_LOGIN}\nregion = eu-west-1\n")
+        new.write_text("new")
+
+    monkeypatch.setattr(wizard, "console_login", console_login)
+    monkeypatch.setattr(
+        wizard,
+        "profiles",
+        lambda: {
+            name: {"login_session": "x", "region": "eu-west-1"}
+            for name in ("narrowkey", "work")
+            if f"[profile {name}]" in (home / ".aws/config").read_text()
+        },
+    )
+    return home, token, new
+
+
+# AWS account, then Sign in to another account, then AWS console.
+SIGN_IN_AGAIN = (UP, UP, UP, ENTER, DOWN, ENTER, DOWN, ENTER)
+
+
+def test_new_sign_in_can_replace_the_held_profile(broker, monkeypatch, held):
+    home, token, new = held
+    # A new region asks for the decision mode again. The menu then returns on Done.
+    keys(monkeypatch, *SIGN_IN_AGAIN, ENTER, ENTER)
+    result, out = run(input="work\nnarrowkey\ny\ny\n")
+    assert result.exit_code == 0, out
+    assert "! work is already in ~/.aws/config. Use a different name." in out
+    assert "Replace narrowkey? Narrowkey forgets its current AWS sign-in. [y/N] y" in out
+    assert "back in ~/.aws/config" not in out
+    assert NEW_LOGIN in custody.moved()["section"]
+    assert (custody.private() / "login-cache" / new.name).read_text() == "new"
+    assert not (custody.private() / "login-cache" / token).exists()
+    assert not new.exists()
+    assert "[profile narrowkey]" not in (home / ".aws/config").read_text()
+    assert not (custody.STATE / "aws-previous").exists()
+    assert broker.get("login")["private"]
+
+
+@pytest.mark.parametrize("failure", ["sign-in", "private", "cancel"])
+def test_failed_replacement_keeps_the_held_profile(broker, monkeypatch, held, failure):
+    home, token, new = held
+    before = (home / ".aws/config").read_text()
+    section = custody.moved()["section"]
+    login = broker.get("login")
+    original = provider.call
+
+    def call(**payload):
+        fresh = custody.section((home / ".aws/config").read_text(), "profile narrowkey")
+        if failure == "sign-in" and fresh:
+            raise Error("provider_failed")
+        if failure == "private" and (custody.STATE / "aws-previous").exists():
+            raise Error("provider_failed")
+        return original(**payload)
+
+    monkeypatch.setattr(provider, "call", call)
+    keys(monkeypatch, *SIGN_IN_AGAIN, "\x03" if failure == "cancel" else ENTER)
+    result, out = run(input="narrowkey\ny\ny\n")
+    assert result.exit_code == (130 if failure == "cancel" else 1), out
+    assert custody.moved()["section"] == section
+    assert (custody.private() / "login-cache" / token).is_file()
+    assert (home / ".aws/config").read_text().split() == before.split()
+    assert not new.exists()
+    assert not (custody.STATE / "aws-previous").exists()
+    assert broker.get("login") == login
+    assert custody.restore() == "narrowkey"  # uninstall has no conflict
+
+
+def test_declined_replacement_asks_for_another_name(monkeypatch, held):
+    keys(monkeypatch, *SIGN_IN_AGAIN)
+    result, out = run(input="narrowkey\n\n")
+    assert out.count("Name for the new profile") == 2
+    assert result.exit_code == 130
+    assert custody.moved()["profile"] == "narrowkey"
+
+
+def test_failed_replacement_keeps_an_sso_session_that_existed_before(broker, tmp_path):
+    sso_home(tmp_path)
+    custody.move("narrowkey")
+    config = custody.public_config()
+    session = "[sso-session narrowkey]\nsso_start_url = https://example.awsapps.com/start\n"
+    for existing in (True, False):
+        original = config.read_text()
+        if existing:
+            config.write_text(original + "\n" + session)
+
+        def fail(existing=existing):
+            with custody.replacing():
+                extra = "" if existing else session
+                block = "\n[profile narrowkey]\nsso_session = narrowkey\n"
+                config.write_text(config.read_text() + block + extra)
+                raise Error("login_failed")
+
+        with pytest.raises(Error, match="login_failed"):
+            fail()
+        assert "[profile narrowkey]" not in config.read_text()
+        assert ("[sso-session narrowkey]" in config.read_text()) == existing
+        config.write_text(original)

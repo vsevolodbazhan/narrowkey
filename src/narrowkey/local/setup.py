@@ -487,10 +487,10 @@ def finish(selected):
 
 
 def first_run(agent, skip, registered):
-    profile, home = choose_profile()
     if custody.moved():
-        switch_profile(rpc("status"), {}, profile, home)
+        change_profile(rpc("status"), {})
     else:
+        profile, home = choose_profile()
         who = sign_in(profile, home)
         signed_in(who)
         offer_move(profile, home)
@@ -503,7 +503,8 @@ def first_run(agent, skip, registered):
 
 
 def change_profile(info, policy):
-    switch_profile(info, policy, *choose_profile())
+    with custody.replacing():
+        switch_profile(info, policy, *choose_profile())
 
 
 def switch_profile(info, policy, profile, region):
@@ -538,7 +539,7 @@ def switch_profile(info, policy, profile, region):
             if policy and candidate:
                 owner("policy_apply", candidate=dumps(policy))
         raise
-    if previous:
+    if previous and previous["profile"] != profile:
         ui.done(f"Put {literal(previous['profile'])} back in ~/.aws/config")
     if move:
         ui.done(f"Moved {literal(profile)} out of ~/.aws/config")

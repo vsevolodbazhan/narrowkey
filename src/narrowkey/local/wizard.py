@@ -8,6 +8,7 @@ from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 
 import botocore.session
+import typer
 
 from . import custody, ui
 from .iam import regions
@@ -70,6 +71,11 @@ def portal_region(output):
     return None
 
 
+def replace(name):
+    """Ask before a new sign-in takes the place of the profile that Narrowkey holds."""
+    return ui.confirm(f"Replace {literal(name)}? Narrowkey forgets its current AWS sign-in.")
+
+
 def new_profile():
     """Create a named profile with the interactive SSO wizard or console login."""
     method = ui.choose(
@@ -78,19 +84,25 @@ def new_profile():
     session = botocore.session.get_session()
     taken = set(session.available_profiles)
     sessions = session.full_config.get("sso_sessions", {}) if method == 0 else {}
-    private_session = None
+    held = private_session = None
     if moved := custody.moved():
-        taken.add(moved["profile"])
+        held = moved["profile"]
         if method == 0 and moved.get("sso_token"):
             private_session = custody.values(moved["section"]).get("sso_session")
     while True:
-        default = None if "narrowkey" in taken else "narrowkey"
+        default = None if "narrowkey" in {*taken, held} else "narrowkey"
         name = ui.ask(
             "Name for the new profile", default=default, show_default=bool(default), suffix=": "
         )
         require(NAME.fullmatch(name) and not name.startswith("-"), "invalid_profile")
-        if name in taken or name == private_session:
-            ui.warn("That profile or private session already exists. Choose a different name.")
+        if name in taken:
+            ui.warn(f"{name} is already in ~/.aws/config. Use a different name.")
+            continue
+        if name == held:
+            if not replace(name):
+                continue
+        elif name == private_session:
+            ui.warn(f"Narrowkey holds an SSO session named {name}. Use a different name.")
             continue
         if name in sessions:
             portal = literal(sessions[name].get("sso_start_url", "unknown portal"))
@@ -146,6 +158,7 @@ def profile_choice():
     names = sorted(found, key=lambda name: (name != preferred, name))
     if not names:
         return new_profile()
+    held = (custody.moved() or {}).get("profile")
     index = ui.choose(
         "Which AWS profile should Narrowkey use?",
         [*names, "Sign in to another account"],
@@ -153,7 +166,10 @@ def profile_choice():
     )
     if index == len(names):
         return new_profile()
-    return names[index], found[names[index]].get("region")
+    name = names[index]
+    if name == held and not replace(name):
+        raise typer.Abort()
+    return name, found[name].get("region")
 
 
 def policy_file(account, home):

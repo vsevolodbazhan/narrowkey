@@ -206,9 +206,58 @@ def restore(root=None):
     return record["profile"]
 
 
+def public_tokens():
+    return {*public_cache().glob("*.json"), *sso_cache(Path.home()).glob("*.json")}
+
+
+@contextmanager
+def replacing():
+    """If a switch fails, remove a new public profile that has the name of the held one.
+
+    Without this, the two would conflict when uninstall puts the held profile back.
+    """
+    held = moved()
+    config = public_config()
+    before = config.read_text() if config.is_file() else ""
+    tokens = public_tokens()
+    try:
+        yield
+    except BaseException:
+        if held and section(before, header(held["profile"])) is None:
+            drop(header(held["profile"]), before, tokens)
+        raise
+
+
+def drop(name, before, tokens):
+    """Remove one section and its sign-in, but only the parts that are newer than before."""
+    config = public_config()
+    text = config.read_text() if config.is_file() else ""
+    block = section(text, name)
+    if block is None:
+        return
+    found = values(block)
+    text = text.replace(block, "", 1)
+    created = []
+    if login := found.get("login_session"):
+        created.append(public_cache() / (hashlib.sha256(login.encode()).hexdigest() + ".json"))
+    if key := sso_key(found):
+        token = hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest() + ".json"
+        created.append(sso_cache(Path.home()) / token)
+        session = f"sso-session {key}"
+        if section(before, session) is None and (extra := section(text, session)):
+            text = text.replace(extra, "", 1)
+    config.write_text(text)
+    for path in created:
+        if path not in tokens:
+            path.unlink(missing_ok=True)
+
+
 @contextmanager
 def switching(profile):
-    """Keep the old copy private until all steps of the switch have succeeded."""
+    """Keep the old copy private until all steps of the switch have succeeded.
+
+    Then put it back in ~/.aws, or delete it if the new profile has the same name.
+    """
     previous = moved()
     parked = STATE / "aws-previous"
     require(not parked.exists(), "profile_conflict")
@@ -219,14 +268,17 @@ def switching(profile):
             restore()
             raise
         return
-    require(previous["profile"] != profile, "profile_conflict")
+    replaced = previous["profile"] == profile
     private().rename(parked)
     try:
         yield
-        restore(parked)
+        if not replaced:
+            restore(parked)
     except BaseException:
         restore()
         if private().exists() and not moved():
             shutil.rmtree(private())
         parked.rename(private())
         raise
+    if replaced:
+        shutil.rmtree(parked)

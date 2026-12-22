@@ -45,6 +45,9 @@ Setup asks before it moves that token.
 
 When you change profiles, setup checks the new sign-in first.
 After a successful change, setup puts the previous private profile and its token back in `~/.aws`.
+To sign in again under the name of the profile that Narrowkey holds, enter that name for the new profile.
+Setup asks before it replaces the profile. If the new sign-in fails, Narrowkey keeps the old one.
+Setup does not replace a profile that is in `~/.aws/config`.
 Use `--no-agents` to set up Narrowkey without changing any agent settings.
 
 Run `narrowkey setup` again at any time. It shows the current account, decisions, and agents.
