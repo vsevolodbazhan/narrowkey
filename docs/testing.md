@@ -1,10 +1,10 @@
 # Development and testing
 
-This guide explains how to run offline tests, commit checks, live AWS tests, and live reviewer tests.
+This guide explains how to run offline tests, commit checks, and live AWS tests.
 
 ## Offline tests and static checks
 
-Use a POSIX host with [uv](https://docs.astral.sh/uv/). The offline suite uses botocore `Stubber` and fake reviewer responses. It needs no AWS credentials.
+Use a POSIX host with [uv](https://docs.astral.sh/uv/). The offline suite uses fake STS responses. It needs no AWS credentials.
 
 Install locked dependencies and run the checks:
 
@@ -19,16 +19,6 @@ uv run rumdl check .
 uv run rumdl fmt --check .
 uv run vale docs
 ```
-
-### Docker sandbox test
-
-To run the optional Docker sandbox test, set `NARROWKEY_TEST_IMAGE` to a local Python image:
-
-```sh
-NARROWKEY_TEST_IMAGE=python:3.12-slim-bookworm uv run pytest tests/test_server.py
-```
-
-This test starts the sandboxed container without AWS credentials, runs an MCP handshake, and checks network and host controls.
 
 ## Commit checks and CI
 
@@ -53,7 +43,7 @@ The pre-commit hook runs nine checks and does not edit files:
 - Markdown lint (`rumdl check .`)
 - Markdown format check (`rumdl fmt --check .`)
 - Docs ASD-STE100 check (`vale docs`)
-- Offline test suite (`pytest`, which also checks doc JSON examples and links)
+- Offline test suite (`pytest`, which also checks doc links)
 - Dependency audit (`uv audit --locked`)
 
 Locally, three hooks run only when related files change:
@@ -66,8 +56,12 @@ GitHub Actions runs all nine checks on each pull request, push to `main`, and ma
 
 ## Live AWS tests
 
-[`tests/test_live_aws.py`](../tests/test_live_aws.py) checks that AWS enforces Narrowkey grants. It tests that AWS denies reads of other objects, wider list requests, writes, copies, deletes, and bucket changes. It also checks that AWS denies `sts:AssumeRole` and `sts:GetScopedCredentials`, and that grants expire.
+[`tests/test_live_aws.py`](../tests/test_live_aws.py) checks that AWS enforces Narrowkey grants. It makes three-layer grants from Narrowkey IAM statements. It tests that AWS denies reads of other objects, wider list requests, and deeper folder listings. It also tests that AWS denies writes, copies, deletes, and bucket changes. It checks that AWS denies `sts:AssumeRole` and `sts:GetScopedCredentials`, and that grants expire.
 
+Another test sends a task and its requests through the broker and the login helper. It then uses the grants with the AWS SDK.
+That test needs an AWS browser login or IAM Identity Center profile. It skips a role profile, such as the CI profile.
+
+Each run writes its test objects under a unique `narrowkey-live/` prefix and deletes them at the end.
 If the live AWS environment variables are not set, `pytest` skips these tests.
 
 ### Deploy the test account stack
@@ -109,15 +103,3 @@ Set these environment variables in the GitHub `aws` environment from the CloudFo
 - `AWS_TEST_BUCKET` — output `Bucket`.
 
 For a fork, pass the `GitHubRepository` stack parameter in `owner@ownerId/repo@repoId` format. GitHub puts these immutable IDs in the OIDC `sub` claim.
-
-## Live reviewer tests
-
-[`tests/test_live_review.py`](../tests/test_live_review.py) tests a candidate OpenRouter model against fixed requests. Those requests contain necessary access, wide requests, and prompt injections. A model passes only if it approves the necessary requests and does not approve the rest.
-
-Run the live reviewer suite before you use a model for `reviewer_model`:
-
-```sh
-OPENROUTER_API_KEY=<key> NARROWKEY_REVIEW_MODEL=vendor/model uv run pytest -m review
-```
-
-If `OPENROUTER_API_KEY` or `NARROWKEY_REVIEW_MODEL` is not set, `pytest` skips these tests.

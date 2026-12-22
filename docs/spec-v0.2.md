@@ -1,7 +1,7 @@
 # Narrowkey v0.2 technical specification
 
 **Status** — Design proposal for a local, experimental release. Commands and screens below describe proposed behavior.
-Use the [v0.1 specification](spec.md) and [usage guide](usage.md) for the released software.
+For the Docker launcher in `narrowkey==0.1.*`, use the [v0.1 specification](https://github.com/vsevolodbazhan/narrowkey/blob/v0.1.0/docs/spec.md).
 
 ## Product goal
 
@@ -946,10 +946,21 @@ For `logs:GetLogEvents`, `:log-stream:*` selects streams only in policy or task 
 If a group read would bypass a protected stream, apply the stricter overlapping stream decision to the group read.
 Group permissions alone cannot authorize a stream action.
 
-Use [S3 path checks](spec.md#path-checks-and-iam-policy-generation). Apply the [list overlap rule](#match-rules) before any grant or preapproval.
+Apply the [S3 path checks](#s3-path-checks) and the [list overlap rule](#match-rules) before any grant or preapproval.
 For `s3:ListBucket` and `s3:ListBucketVersions`, enforce the [prefix condition](https://docs.aws.amazon.com/AmazonS3/latest/userguide/amazon-s3-policy-keys.html) at each layer.
 The [S3 action table](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html) omits that condition for `s3:ListBucketMultipartUploads`.
 Reject a prefix for that action. Check the whole bucket against read protections and show that reach before approval.
+
+### S3 path checks
+
+Match the bucket name exactly and keep literal keys unchanged. Reject a path or prefix with these properties:
+
+- It is empty or only `/`.
+- It contains `*`, `?`, `$`, or a Unicode control character.
+- It has a path segment equal to `..`.
+- It is longer than 1,024 UTF-8 bytes.
+
+A prefix must end with `/`. Only the IAM policy generator can add `*` to a checked prefix.
 
 ### Folder listings
 
@@ -977,7 +988,7 @@ See [AWS scope restrictions](https://docs.aws.amazon.com/IAM/latest/UserGuide/id
 
 ## Issue and deliver grants
 
-Keep the [three-stage design](spec.md#how-aws-enforces-grants) for ordinary grants.
+Issue each ordinary grant in three stages. No stage allows `sts:AssumeRole`.
 Use regional [GetScopedCredentials](https://docs.aws.amazon.com/STS/latest/APIReference/API_GetScopedCredentials.html) with temporary parent credentials.
 
 1. For each grant, the login helper checks each target against the owner ceiling for that task and statement region.
@@ -988,6 +999,11 @@ Use regional [GetScopedCredentials](https://docs.aws.amazon.com/STS/latest/APIRe
 Use `sts_region` for all three STS calls. Restrict intermediate scoping permissions to that region in a separate statement.
 At each layer, bind each service statement to its own endpoint region. Keep all regions in the same scoped session.
 Do not include other task resources or turn prefix filters into AWS wildcards.
+The final session does not allow `sts:GetScopedCredentials`.
+Cap each duration by the time left on the parent session. If less than 1 second remains, issue nothing.
+Issue nothing when [STS limits](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_getscopedcredentials.html) block the call.
+These limits include a fourth policy layer, a policy document longer than 2,048 characters, and packed-token overflow.
+Do not use parent credentials instead of a final grant.
 
 Build all three layers for each new grant. Discard intermediate credentials after that attempt.
 Keep the original task bounds, deadline, and counters. Recheck current policy before issuing the grant.
@@ -1009,7 +1025,8 @@ Reject a late response or an AWS expiry past a hard deadline. Shortening a local
 Bind a one-use approval to the principal, client session, task, request, final policy digest, duration, and nonce.
 Include policy, catalog, safety rule and history versions, plus lock state. Recheck them after review and before delivery.
 Serialize grants per task. Reserve capacity and consume the approval in one durable transaction before the STS call.
-Keep the [reservation rules](spec.md#task-limits-and-capacity-reservation) across restarts for audit only. Restart ends the task.
+If STS times out, keep the capacity reserved until the requested expiry. Then record the attempt as `unknown`.
+Keep reservations across restarts for audit only. Restart ends the task.
 
 Count grants and different canonical resources, including expired grants. One combined grant uses one slot across all regions.
 Count each new resource separately. The [multi-region example](#one-sdk-process-across-regions) uses one grant slot and three resource slots.
@@ -1303,8 +1320,24 @@ The latter rechecks all suspended tasks and enables new tasks. Keep expired and 
 Neither command restores grants, pending decisions, or previous unlocks. A new login starts a separate generation.
 `close` ends one task permanently. Both `close` and `lock` report the last possible AWS expiry, including ambiguous attempts.
 Already delivered credentials can work until AWS expires them. A profile deletion does not recall a copied token.
-For emergencies, explain the [AWS session impact](spec.md#audit-and-emergency-credential-revoke) before owner action.
+For emergencies, explain the [AWS session impact](#revoke-aws-sessions-in-an-emergency) before owner action.
 Do not revoke unrelated role sessions automatically. Do not promise immediate recall of one grant.
+
+### Revoke AWS sessions in an emergency
+
+If credentials are compromised, revoke the active sessions in AWS:
+
+- **IAM role:** Follow [Revoke active sessions](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_revoke-sessions.html).
+  This revokes the parent session of the user and all scoped credentials from it. It also revokes all other active sessions for that role.
+- **IAM Identity Center:** Portal sign-out does not revoke issued role credentials.
+  Prepare a deny-all service control policy (SCP) for each user before an emergency.
+  Then follow the [AWS revoke procedure](https://docs.aws.amazon.com/singlesignon/latest/userguide/revoke-user-permissions.html):
+  1. Add the user ID to the deny-all SCP list.
+  2. Remove direct and group assignments for the user.
+  3. Disable the external identity if your organization uses one.
+  4. Delete active portal sessions.
+  5. Disable Identity Center access for the user.
+  6. Keep the deny-all SCP active for at least 12 hours.
 
 ## Audit and migration
 

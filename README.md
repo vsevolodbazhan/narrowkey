@@ -14,62 +14,66 @@
 ![Security](https://img.shields.io/badge/security-bandit-FF6B35)
 ![License](https://img.shields.io/badge/license-Apache--2.0-1A1A2E)
 
-**Local Development preview** — In this checkout, start with the [local broker guide](docs/development.md).
-The preview supports CLI, SDK and MCP clients. Choose an AWS profile with only the permissions you need.
-Apps running as you can use your AWS profile directly or interfere with approvals.
-The [v0.2 specification](docs/spec-v0.2.md) describes the design and release checks.
-
-## Released Docker workflow (v0.1)
-
-The instructions below apply to `narrowkey==0.1.*`.
-
-Narrowkey gives AI agents short-lived, narrow read access to Amazon S3—without handing them broad AWS credentials up front.
+Narrowkey gives AI agents short-lived, narrow AWS access, without handing them your AWS session.
 
 ## Why Narrowkey exists
 
-When an AI agent investigates an incident or analyzes data, you rarely know in advance which exact S3 files it will need. Giving the agent your full AWS session or a broad bucket role creates an obvious blast radius: a prompt injection or a bad guess can expose unrelated data or modify resources.
+When an AI agent investigates an incident or analyzes data, you rarely know in advance which AWS resources it will need. Giving the agent your full AWS session creates an obvious blast radius: a prompt injection or a bad guess can expose unrelated data or change resources.
 
-Narrowkey sits between your AWS identity and a sandboxed agent. Instead of starting with credentials, the agent starts with none and asks for access one S3 object or prefix at a time as it discovers what it needs.
+Narrowkey sits between your AWS profile and the agent. The agent starts with no credentials and asks for exact IAM permissions as it discovers what it needs.
 
 ## How it works
 
-1. **You set the outer boundary.** You register a task with allowed S3 prefixes, a fixed deadline, and optional grant limits.
-2. **The agent requests access as it works.** When the agent needs to list a prefix or read a file, it asks Narrowkey and explains why.
-3. **Policy decides.** Depending on your rules for that path, Narrowkey allows the request, denies it, or asks you to confirm.
-4. **AWS enforces the grant.** Approved grants are read-only or list-only, cover only that exact object or prefix, and expire within five minutes. Narrowkey hands the agent only those short-lived scoped credentials, and the agent reads S3 directly with its normal tools.
-5. **Everything is logged.** Narrowkey records every grant attempt and refusal locally, and lets you close a task immediately to block further access.
-
-## Example
-
-Suppose you ask an AI agent to find why yesterday's ETL job (run 42) is missing output files. The files live in an S3 bucket alongside unrelated days and a sensitive `secret/` folder. You do not know in advance which exact files the agent will need, and you do not want to hand it broad, long-lived AWS credentials.
-
-With Narrowkey, you set a boundary—read and list under `events/`, `events/secret/` blocked, a 30-minute deadline, and a limit of a few grants—and start the agent with **no AWS credentials**.
-
-1. While reading job logs, the agent sees a reference to `events/run-42/manifest.json` and asks Narrowkey for 60 seconds of read access to that single file, explaining why.
-2. Narrowkey checks your rules and asks you to approve the request, showing the file, the duration and the agent's reason.
-3. You approve the narrow request. Narrowkey gets a 60-second AWS credential scoped to that one file and hands it to the agent, which reads the file directly from S3.
-4. Next, the agent asks to list `events/run-42/` to spot the missing files. If a prompt injection or bad guess makes it ask for `events/secret/` or the whole bucket, Narrowkey blocks it immediately—and AWS itself enforces that no grant can read outside its path, write, or delete.
-5. Every attempt and refusal is logged locally. When the investigation finishes, you close the task to stop any further access.
+1. **The agent proposes a task.** A task has a goal and the IAM permissions that the work can need. You approve or decline it in the conversation.
+2. **The agent requests access as it works.** Each request names exact actions and resources inside the task, with a reason.
+3. **Policy decides.** By default Narrowkey asks you each time. Custom rules can allow routine access automatically or block it.
+4. **AWS enforces the grant.** Narrowkey gets scoped credentials from AWS STS for only the approved permissions, for at most five minutes. The agent runs its normal AWS CLI or SDK command through `narrowkey exec`.
+5. **Everything is logged.** Narrowkey records each request, decision and grant locally. Close a task or lock Narrowkey to stop new grants immediately.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/diagram-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/diagram-light.svg">
-    <img alt="How Narrowkey brokers temporary S3 access" src="assets/diagram-light.svg">
+    <img alt="How Narrowkey brokers scoped AWS access" src="assets/diagram-light.svg">
   </picture>
 </p>
 
-For full configuration files and CLI commands, see [Setup and usage](docs/usage.md).
+## Example
+
+Suppose you ask an agent to find why yesterday's ETL job is missing output files in S3. The bucket also holds unrelated days and a sensitive `secret/` folder.
+
+1. The agent proposes a task: read and list objects under `events/` until a deadline. You approve it.
+2. The job log mentions `events/run-42/manifest.json`. The agent asks to read that one object for 60 seconds and explains why.
+3. You accept. The agent reads the manifest with `aws s3 cp` through the grant, and Narrowkey keeps the AWS keys out of the conversation.
+4. Next, the agent asks to list `events/run-42/`. If a prompt injection makes it ask for `secret/`, Narrowkey refuses: the request is outside the task. A grant for one object cannot read another object, write or delete, because AWS enforces its scope.
+5. When the investigation ends, you close the task.
+
+## Get started
+
+Narrowkey runs as a local service on macOS or Linux. It needs Python 3.15 and an AWS profile that uses AWS browser login or IAM Identity Center. Choose a profile with only the permissions you need.
+
+The v0.2 preview is not on PyPI yet. Run it from a checkout:
+
+```sh
+git clone https://github.com/vsevolodbazhan/narrowkey
+cd narrowkey
+uv sync --locked
+uv run --locked narrowkey setup
+```
+
+Setup signs in to AWS, starts the service, and connects your agents, such as Claude Code, Codex, Gemini CLI, OpenCode, T3 Code and Claude Desktop. See the [local broker guide](docs/development.md) for approvals, the CLI and custom rules.
 
 ## Current status
 
-**Experimental.** Narrowkey currently supports read and list access on SSE-S3 buckets only (no KMS, writes, or deletes). Live AWS tests cover S3 read/list enforcement and expiry, while live deletion and emergency revocation tests remain planned. Do not use Narrowkey to protect production data yet.
+**Experimental local preview.** Apps that run as your user can use your AWS profile directly or interfere with approvals. Do not use Narrowkey to protect production data yet.
+
+The Docker launcher from v0.1 is not part of v0.2. To keep using it, pin `narrowkey==0.1.*` and see the [v0.1 documentation](https://github.com/vsevolodbazhan/narrowkey/tree/v0.1.0#readme).
 
 ## Documentation
 
 All technical documentation lives in `docs/` (written in ASD-STE100 Simplified Technical English):
 
-- [Setup and usage](docs/usage.md) — host configuration, policies, tasks, sandboxed agent runs, MCP tools, audit logs, and closing tasks.
-- [Technical specification](docs/spec.md) — scope discovery, decision rules, three-stage AWS STS scoping, sandbox boundaries, emergency revocation, and acceptance criteria.
-- [Development and testing](docs/testing.md) — offline test suite, commit checks, CI, and live AWS enforcement tests.
-- [Releases](docs/releasing.md) — versioning, release pull requests, and publishing to PyPI.
+- [Local broker guide](docs/development.md): setup, approvals, tasks, grants, audit and custom rules.
+- [Technical specification](docs/spec-v0.2.md): design, threat model, IAM policy generation, AWS enforcement and release checks.
+- [Development and testing](docs/testing.md): offline test suite, commit checks, CI, and live AWS enforcement tests.
+- [Releases](docs/releasing.md): versioning, release pull requests, and publishing to PyPI.
