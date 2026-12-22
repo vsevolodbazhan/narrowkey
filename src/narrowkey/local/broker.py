@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -131,6 +132,16 @@ def whole_task(data, task, policy):
             ) from None
     statements = [b.wire() for b in task.bounds]
     return {**data, "statements": statements, "region": statements[0]["region"]}
+
+
+def forget_login_and_clients(path):
+    """Called with the broker stopped and its lock held. Keep policy and audit events."""
+    with closing(sqlite3.connect(path, isolation_level=None)) as db:
+        rows = db.execute("SELECT key, value FROM settings WHERE key IN ('schema', 'clients')")
+        saved = {key: json.loads(value) for key, value in rows}
+        require(saved.get("schema") in (None, 1), "unsupported_state")
+        db.execute("DELETE FROM settings WHERE key IN ('login', 'clients')")
+        return saved.get("clients", [])
 
 
 class Broker:

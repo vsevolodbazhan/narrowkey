@@ -5,18 +5,19 @@ import plistlib
 import subprocess  # nosec B404
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import typer
 
 from . import BUILD, custody, integrations, ui, wizard
-from .broker import TRUST_NOTE, WARNING
+from .broker import TRUST_NOTE, WARNING, forget_login_and_clients
 from .iam import regions
 from .integrations import LABELS, MANUAL
 from .presentation import describe, literal, policy_mode, role
 from .provider import clean_env
 from .schema import Error, require
-from .transport import STATE, connect, owner, request, rpc
+from .transport import STATE, broker_lock, connect, owner, request, rpc
 
 # Tests run a disposable service under another label and home directory.
 LABEL = os.environ.get("NARROWKEY_SERVICE_LABEL", "io.narrowkey.broker")
@@ -173,6 +174,42 @@ def unregister():
         systemctl("disable", "--now", f"{LABEL}.service")
     path.unlink(missing_ok=True)
     record.unlink()
+
+
+def clear_setup():
+    """Forget agent trust and the old profile even if the broker was already offline."""
+    journal = STATE / "journal.sqlite"
+    if journal.is_file():
+        for name in forget_login_and_clients(journal):
+            if name in MANUAL:
+                ui.warn(f"Remove the Narrowkey MCP server from {LABELS[name]} by hand.")
+    for name in ("keep-profile", "skipped-agents"):
+        (STATE / name).unlink(missing_ok=True)
+    for name in ("owner", "broker"):
+        if (STATE / name).is_socket():
+            (STATE / name).unlink()
+
+
+def uninstall():
+    interactive()
+    ui.title("Undo Narrowkey setup")
+    typer.echo("  This stops the service and removes managed MCP entries and skills.")
+    typer.echo("  Narrowkey forgets the login and trusted agents. Policy and audit history stay.")
+    if custody.moved():
+        ui.warn("Restoring the AWS profile lets agents use it directly again.")
+    if not ui.confirm("Continue?"):
+        raise typer.Exit(1)
+    if STATE.exists():
+        with suppress(OSError):
+            owner("uninstall")
+        unregister()
+        with broker_lock(wait=5):
+            clear_setup()
+            for path in integrations.remove():
+                ui.warn(f"Kept {integrations.short(path)} because it changed after setup.")
+            if name := custody.restore():
+                ui.done(f"Put {literal(name)} back in ~/.aws/config")
+    ui.done("Setup undone. The Narrowkey package is still installed.")
 
 
 # Sign-in and summary

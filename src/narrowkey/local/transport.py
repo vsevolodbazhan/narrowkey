@@ -9,6 +9,7 @@ import subprocess  # nosec B404
 import sys
 import threading
 import time
+from contextlib import contextmanager
 
 from .broker import Broker
 from .catalog import STATE
@@ -165,9 +166,9 @@ def listen(b, sock, owner):
         threading.Thread(target=handle, args=(b, conn, owner), daemon=True).start()
 
 
-def serve():
-    os.umask(0o077)
-    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+@contextmanager
+def broker_lock(wait=0):
+    """Uninstall must wait for the broker to release the journal and sockets."""
     require(
         not STATE.is_symlink()
         and STATE.stat().st_uid == os.getuid()
@@ -175,10 +176,23 @@ def serve():
         "unsafe_state",
     )
     with (STATE / "lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise Error("broker_already_running") from None
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    code = "service_stop_failed" if wait else "broker_already_running"
+                    raise Error(code) from None
+                time.sleep(0.1)
+        yield
+
+
+def serve():
+    os.umask(0o077)
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with broker_lock():
         b = Broker(STATE / "journal.sqlite")
         require(b.get("schema") in (None, 1), "unsupported_state")
         b.put("schema", 1)

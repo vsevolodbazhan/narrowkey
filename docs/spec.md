@@ -273,7 +273,8 @@ Version the broker protocol and state schema separately. The service reports a b
 After `uv tool upgrade narrowkey`, run setup again. It restarts the service with the new version after the user agrees.
 Migrate state atomically. Keep policy, profile, and connected clients. Reject incompatible clients.
 Before removing the package, run `narrowkey uninstall` in an interactive terminal to stop and unregister the service.
-Remove only managed integrations and clear local credentials. Keep audit history.
+Remove only the MCP entries and skills that setup added. Keep user changes and shared skills that other connected agents still use.
+Restore a moved AWS profile. Clear the saved login, trusted clients and setup choices. Keep the policy and audit history.
 
 ### Agent hosts and skills
 

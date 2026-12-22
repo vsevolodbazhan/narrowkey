@@ -1,6 +1,5 @@
 """Public commands for the local Development broker."""
 
-import contextlib
 import json
 import sys
 from functools import wraps
@@ -12,7 +11,7 @@ import typer
 from typer.core import TyperCommand
 
 from narrowkey import __version__
-from narrowkey.local import client, custody, integrations, setup, transport, ui
+from narrowkey.local import client, integrations, setup, transport, ui
 from narrowkey.local.broker import TRUST_NOTE
 from narrowkey.local.schema import Error, parse, reply, require
 from narrowkey.local.transport import rpc
@@ -277,6 +276,7 @@ def policy(action: str, file: Path | None = None):
 
 REASONS = {
     "broker_already_running": "Another Narrowkey service is already running.",
+    "unsupported_state": "This version of Narrowkey cannot read the saved settings.",
     "unsafe_state": "The Narrowkey state folder must be private to your user.",
     "owner_offline": "Nobody is approving. Run narrowkey approve in a terminal.",
     "already_paired": "Another terminal is already approving requests.",
@@ -292,6 +292,7 @@ REASONS = {
     "provider_failed": "AWS sign-in failed. Check the profile, then try again.",
     "identity_mismatch": "The policy must match your AWS account and region.",
     "service_unavailable": "Narrowkey did not start. Run narrowkey doctor for details.",
+    "service_stop_failed": "Could not stop Narrowkey. Stop the broker and retry uninstall.",
     "service_start_failed": "Could not start the Narrowkey service. Run narrowkey doctor.",
     "no_service_manager": "Start narrowkey serve in another terminal, then run setup again.",
     "foreground_broker": "Stop narrowkey serve, start it again, then rerun setup.",
@@ -345,19 +346,5 @@ def execute(ctx: typer.Context, grant: str = typer.Option(...)):
 
 @app.command(cls=StrictCommand)
 def uninstall():
-    """Stop the service and remove the agent integrations that setup added."""
-
-    def run():
-        setup.interactive()
-        if not ui.confirm("Stop Narrowkey and remove its agent integrations?"):
-            raise typer.Exit(1)
-        with contextlib.suppress(OSError):
-            transport.owner("uninstall")
-        for path in integrations.remove():
-            ui.warn(f"Kept {integrations.short(path)} because it changed after setup.")
-        setup.unregister()
-        if name := custody.restore():
-            ui.done(f"Put {name} back in ~/.aws/config")
-        ui.done("Narrowkey stopped and removed. Audit history is kept.")
-
-    friendly(run)
+    """Undo setup. Remove managed MCP entries and skills and restore a moved AWS profile."""
+    friendly(setup.uninstall)

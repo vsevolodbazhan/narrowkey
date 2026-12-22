@@ -62,7 +62,7 @@ narrowkey setup
 
 Setup signs in to AWS, starts the service, and connects your agents, such as Claude Code, Codex, Gemini CLI, OpenCode, T3 Code, and Claude Desktop. It can also move the AWS profile out of `~/.aws/config` so agents do not pick it up directly through the AWS CLI.
 
-To upgrade later, run `uv tool upgrade narrowkey`, then run `narrowkey setup` again to restart the service. See [Setup and usage](docs/usage.md) for approvals, CLI commands, custom rules, and uninstalling.
+To upgrade later, run `uv tool upgrade narrowkey`, then run `narrowkey setup` again to restart the service. To undo setup, run `narrowkey uninstall`. It removes the service, managed MCP entries and skills, and restores a moved AWS profile. See [Setup and usage](docs/usage.md#upgrade-and-uninstall) for details.
 
 The Docker launcher from v0.1 is not part of v0.2. To keep using it, pin `narrowkey==0.1.*` and see the [v0.1 documentation](https://github.com/vsevolodbazhan/narrowkey/tree/v0.1.0#readme).
 
