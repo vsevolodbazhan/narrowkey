@@ -10,13 +10,13 @@ from pathlib import Path
 
 import typer
 
-from . import BUILD, custody, integrations, ui, wizard
+from . import BUILD, custody, integrations, provider, ui, wizard
 from .broker import TRUST_NOTE, WARNING, forget_login_and_clients
 from .iam import regions
 from .integrations import LABELS, MANUAL
 from .presentation import describe, literal, policy_mode, role
 from .provider import clean_env
-from .schema import Error, require
+from .schema import Error, dumps, require
 from .transport import STATE, broker_lock, connect, owner, request, rpc
 
 # Tests run a disposable service under another label and home directory.
@@ -234,26 +234,37 @@ def kept(profile=None):
     return path.read_text() if path.is_file() else None
 
 
-def offer_move(profile, home, quiet=False):
-    """Ask once to move the profile out of ~/.aws. Return True if Narrowkey now holds it."""
+def shared_warning(profile):
+    others = custody.shared_session(profile)
+    if not others:
+        return False
+    names = ", ".join(literal(n) for n in others)
+    ui.warn(f"The SSO session stays public. Shared with {names}.")
+    ui.warn("Create a profile with a separate SSO session to move it into Narrowkey.")
+    return True
+
+
+def wants_move(profile, quiet=False):
     if not custody.movable(profile) or kept() == profile:
         if not quiet:
             typer.echo(f"\n  {WARNING}")
         return False
-    others = custody.shared_session(profile)
+    if shared_warning(profile):
+        return False
     typer.echo(f"\n  Agents can use the {literal(profile)} profile directly and skip Narrowkey.")
     if not ui.confirm("Move it into Narrowkey? The AWS CLI will no longer see it.", True):
         kept(profile)
         return False
-    custody.move(profile)
-    try:
+    return True
+
+
+def offer_move(profile, home, quiet=False):
+    if not wants_move(profile, quiet):
+        return False
+    with custody.switching(profile):
+        custody.move(profile)
         sign_in(profile, home, private=True)
-    except BaseException:
-        custody.restore()
-        raise
     ui.done(f"Moved {literal(profile)} out of ~/.aws/config")
-    if others:
-        ui.warn(f"{', '.join(others)} use the same sign-in and can still reach AWS directly.")
     return True
 
 
@@ -431,12 +442,13 @@ def finish(selected):
 
 def first_run(agent, skip, registered):
     profile, home = choose_profile()
-    if (moved := custody.moved()) and moved["profile"] != profile:
-        custody.restore()  # one profile at a time; an earlier move from an old setup
-    who = sign_in(profile, home)
-    summary(who, home)
-    offer_move(profile, home)
-    decisions(who["Account"], home)
+    if custody.moved():
+        switch_profile(rpc("status"), {}, profile, home)
+    else:
+        who = sign_in(profile, home)
+        summary(who, home)
+        offer_move(profile, home)
+        decisions(who["Account"], home)
     selected, plans = ([], {}) if skip else agents([], agent)
     typer.echo()
     if registered:
@@ -446,15 +458,55 @@ def first_run(agent, skip, registered):
 
 
 def change_profile(info, policy):
-    profile, region = choose_profile()
-    if custody.moved() and profile != info["profile"]:
-        name = custody.restore()
-        ui.done(f"Put {literal(name)} back in ~/.aws/config")
-    new = sign_in(profile, region)
+    switch_profile(info, policy, *choose_profile())
+
+
+def switch_profile(info, policy, profile, region):
+    # Validate without committing a new broker login or invalidating active tasks.
+    try:
+        new = provider.call(op="login", profile=profile, home=region)
+    except Error as exc:
+        if str(exc) != "login_required":
+            raise
+        typer.echo(f"  Opening the browser to sign in to {literal(profile)}…")
+        new = provider.call(op="login", profile=profile, home=region, browser=True)
     summary(new, region)
-    offer_move(profile, region)
+    move = wants_move(profile)
+    candidate = None
     if new["Account"] != policy.get("account") or region != policy.get("sts_region"):
-        decisions(new["Account"], region)
+        candidate = wizard.proposal(new["Account"], region)
+    previous = custody.moved()
+    committed = False
+    try:
+        with custody.switching(profile):
+            if move:
+                custody.move(profile)
+            actual = sign_in(profile, region, private=move)
+            committed = True
+            require(actual == new, "identity_changed")
+            if candidate:
+                owner("policy_apply", candidate=candidate)
+    except BaseException:
+        if committed and info.get("profile"):
+            sign_in(info["profile"], info["home"], info.get("private", False))
+            if policy and candidate:
+                owner("policy_apply", candidate=dumps(policy))
+        raise
+    if previous:
+        ui.done(f"Put {literal(previous['profile'])} back in ~/.aws/config")
+    if move:
+        ui.done(f"Moved {literal(profile)} out of ~/.aws/config")
+
+
+def offer_cache_migration():
+    data = custody.moved()
+    if not data or data.get("sso_token") or not custody.sso_key(custody.values(data["section"])):
+        return
+    if not shared_warning(data["profile"]) and ui.confirm(
+        "The SSO token is still public. Move it into Narrowkey?", True
+    ):
+        custody.isolate_sso(data)
+        ui.done("Moved the SSO token into Narrowkey")
 
 
 def offer_new_agents(current, agent, skip):
@@ -487,7 +539,9 @@ def rerun(info, policy, agent, skip, shown):
     clients = info.get("clients") or []
     if not shown:
         summary(who, home, policy, clients)
-    if not info.get("private"):
+    if info.get("private"):
+        offer_cache_migration()
+    else:
         offer_move(info["profile"], home, quiet=True)
     current = configured(clients)
     selected, plans = current, {}

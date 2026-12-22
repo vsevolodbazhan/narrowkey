@@ -2,12 +2,17 @@
 
 import hashlib
 import json
+import os
 import re
 import sys
+import termios
+from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 import typer
+from botocore.credentials import ReadOnlyCredentials
 from typer.testing import CliRunner
 
 from narrowkey.cli import app
@@ -855,6 +860,8 @@ echo "Updated profile $3 to use arn credentials."
 
 @pytest.mark.parametrize("fail", [False, True])
 def test_new_profile_keeps_aws_login_output_in_layout(monkeypatch, tmp_path, capsys, fail):
+    monkeypatch.setattr(ui, "choose", lambda *args: 1)
+    monkeypatch.setattr(custody, "moved", lambda: None)
     fake = tmp_path / "aws"
     fake.write_text(FAKE_AWS)
     fake.chmod(0o755)
@@ -884,7 +891,7 @@ def test_new_profile_keeps_aws_login_output_in_layout(monkeypatch, tmp_path, cap
     if fail:
         assert "  ✗ aws: [ERROR]: An error occurred (AccessDenied) when logging in" in out
     else:
-        assert "  ✓ Signed in" in out
+        assert "  ✓ Profile configured" in out
 
 
 def test_stale_default_profile_does_not_break_region_lookup(monkeypatch):
@@ -1022,3 +1029,401 @@ def test_form_names_several_permissions_in_its_first_two_lines():
     first, second = inline.form(msg)[0].splitlines()[:2]
     assert first == "Narrowkey access request: List bucket, Get object"
     assert second == "Needs approval: s3:GetObject, arn:aws:s3:::b/data/*, ap-south-1 and 1 more"
+
+
+@pytest.mark.parametrize("outcome", ["success", "cancel", "missing"])
+def test_sso_profile_creation(monkeypatch, tmp_path, outcome):
+    config = tmp_path / "config"
+    config.write_text("[profile other]\nregion = eu-west-1\n")
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(config))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "none"))
+    monkeypatch.setattr(custody, "moved", lambda: {"profile": "narrowkey"})
+    names = iter(["other", "narrowkey", "work"])
+    monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: next(names))
+
+    def choose(title, choices):
+        assert choices == ["AWS access portal (SSO)", "AWS console"]
+        return 0
+
+    monkeypatch.setattr(ui, "choose", choose)
+    fake = tmp_path / "aws"
+    fake.write_text("""#!/bin/sh
+test "$*" = "configure sso --profile work --no-cli-pager" || exit 2
+printf 'SSO session name (Recommended):'
+answer=$(dd bs=1 count=5 2>/dev/null | tr -d '\\015')
+test "$answer" = work || exit 3
+case "$OUTCOME" in
+    cancel) exit 1 ;;
+    success) cat >> "$AWS_CONFIG_FILE" <<EOF
+[profile work]
+sso_session = work
+sso_account_id = 123456789012
+sso_role_name = Developer
+region = eu-west-1
+[sso-session work]
+sso_region = us-east-1
+sso_start_url = https://example.awsapps.com/start
+EOF
+esac
+""")
+    fake.chmod(0o755)
+    monkeypatch.setenv("NARROWKEY_AWS_CLI", str(fake))
+    monkeypatch.setenv("OUTCOME", outcome)
+    if outcome == "success":
+        assert wizard.profile_choice() == ("work", "eu-west-1")
+    else:
+        expected = "login_failed" if outcome == "cancel" else "profile_not_created"
+        with pytest.raises(Error, match=expected):
+            wizard.profile_choice()
+
+
+def test_aws_prompts_and_warnings_keep_setup_margin(capsysbinary, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.setenv("LINES", "24")
+    script = r"""
+import os
+import sys
+
+assert os.get_terminal_size().columns == 78
+print("SSO session name:", end="\r", flush=True)
+print("SSO session name: work", flush=True)
+print("WARNING: first line\nsecond line", file=sys.stderr)
+sys.exit(3)
+"""
+    assert (
+        ui.indented_command([sys.executable, "-c", script], prompts={b"other:": lambda _: "work"})
+        == 3
+    )
+    assert capsysbinary.readouterr().out.splitlines()[:4] == [
+        b"  SSO session name:",
+        b"  SSO session name: work",
+        b"  WARNING: first line",
+        b"  second line",
+    ]
+
+
+def test_split_session_prompt_is_answered_only_once(monkeypatch):
+    chunks = iter([b"SSO session ", b"name:", b"SSO session name:", b""])
+    writes = []
+    monkeypatch.setattr(ui.select, "select", lambda *_: ([42], [], []))
+    monkeypatch.setattr(ui.os, "read", lambda *_: next(chunks))
+    monkeypatch.setattr(ui.os, "write", lambda fd, data: writes.append((fd, data)))
+    ui.relay(42, None, {b"SSO session name:": lambda _: "work"})
+    assert writes == [(42, b"work\r")]
+
+
+def test_enter_reaches_aws_role_picker_as_carriage_return(monkeypatch):
+    master, slave = os.openpty()
+    with os.fdopen(master, "wb", buffering=0) as keys, os.fdopen(slave, "rb") as keyboard:
+        monkeypatch.setattr(sys, "stdin", keyboard)
+        saved = termios.tcgetattr(slave)
+        original = ui.relay
+
+        def press_enter(fd, stdin, prompts):
+            keys.write(b"\x1b[B\r")
+            original(fd, stdin, prompts)
+
+        monkeypatch.setattr(ui, "relay", press_enter)
+        script = r"""
+import os, signal
+signal.alarm(3)
+raise SystemExit(b''.join(os.read(0, 1) for _ in range(4)) != b'\x1b[B\r')
+"""
+        assert ui.indented_command([sys.executable, "-c", script], prompts={}) == 0
+        restored = termios.tcgetattr(slave)
+        # macOS sets PENDIN when canonical input resumes.
+        for mode in (saved, restored):
+            mode[3] &= ~termios.PENDIN
+        assert restored == saved
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [(b'{"region":"eu-west-1"}', "eu-west-1"), (b'{"region":"bogus"}', None), (b"bad", None)],
+)
+def test_region_from_portal(monkeypatch, metadata, expected):
+    client = Mock()
+    monkeypatch.setattr(wizard, "HTTPSConnection", client)
+    response = client.return_value.getresponse.return_value
+    response.status = 200
+    response.read.return_value = (
+        b'<script type="application/json" id="env">' + metadata + b"</script>"
+    )
+    prompt = (
+        b"SSO start URL [None]: https://example.awsapps.com/start/#/\x1b[0m\r\nSSO region [None]:"
+    )
+    assert wizard.portal_region(prompt) == expected
+    client.assert_called_once_with("example.awsapps.com", timeout=3)
+    client.return_value.request.assert_called_once_with("GET", "/start/")
+
+
+def test_region_falls_back_to_manual_entry(monkeypatch):
+    client = Mock()
+    monkeypatch.setattr(wizard, "HTTPSConnection", client)
+    prefix = b"SSO start URL [None]: https://"
+    for host in (b"example.awsapps.com@other.com", b"example.awsapps.com.bad", b"127.0.0.1"):
+        assert wizard.portal_region(prefix + host + b"/start") is None
+    client.assert_not_called()
+    client.return_value.getresponse.return_value.status = 302
+    assert wizard.portal_region(prefix + b"example.awsapps.com/start") is None
+    client.return_value.request.side_effect = TimeoutError
+    assert wizard.portal_region(prefix + b"example.awsapps.com/start") is None
+
+
+@pytest.mark.parametrize(
+    ("prompt", "expected"),
+    [
+        (b"SSO registration scopes [sso:account:access]:", [b"\r"]),
+        (b"SSO registration scopes [custom]:", []),
+        (b"CLI default output format (json if not specified) [None]:", [b"\r"]),
+        (b"CLI default output format (json if not specified) [table]:", []),
+    ],
+)
+def test_sso_accepts_only_standard_defaults(monkeypatch, capsysbinary, prompt, expected):
+    monkeypatch.setattr(ui, "choose", lambda *_: 0)
+    monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: "work")
+    monkeypatch.setattr(custody, "moved", lambda: None)
+    monkeypatch.setattr(wizard, "aws_cli", lambda: "aws")
+    monkeypatch.setattr(
+        wizard.botocore.session, "get_session", lambda: Mock(available_profiles=[], full_config={})
+    )
+    monkeypatch.setattr(wizard, "profiles", lambda: {"work": {"sso_session": "work"}})
+    writes = []
+
+    def run(command, *, prompts):
+        frame = ui.PROMPT_START + prompt + ui.PROMPT_END
+        chunks = iter([frame[:14], frame[14:], b""])
+        monkeypatch.setattr(ui.select, "select", lambda *_: ([42], [], []))
+        monkeypatch.setattr(ui.os, "read", lambda *_: next(chunks))
+        monkeypatch.setattr(ui.os, "write", lambda fd, data: writes.append(data))
+        ui.relay(42, None, prompts)
+        return 0
+
+    monkeypatch.setattr(ui, "indented_command", run)
+    wizard.new_profile()
+    assert writes == expected
+    assert (prompt in capsysbinary.readouterr().out) == (not expected)
+
+
+@pytest.mark.parametrize("size", [1, 7, 4096])
+def test_hide_only_automatically_answered_aws_prompts(monkeypatch, size):
+    writes = []
+    monkeypatch.setattr(ui.os, "write", lambda fd, data: writes.append(data))
+    output = ui.PromptFilter(
+        42,
+        {
+            b"Session:": lambda _: "work",
+            b"Region:": lambda _: None,
+            b"Scope:": lambda _: "",
+        },
+    )
+
+    def frame(label):
+        return ui.PROMPT_START + b"\x1b[?25l\x1b[0m" + label + b"\r\n\x1b[?25h" + ui.PROMPT_END
+
+    warning = b"WARNING: check settings\r\n"
+    manual = frame(b"Region: us-east-1")
+    error = b"Error: login failed\r\n"
+    raw = frame(b"Session:\rSession: work") + warning + manual + frame(b"Scope:") + error
+    assert b"".join(output.feed(raw[i : i + size]) for i in range(0, len(raw), size)) == (
+        warning + manual + error
+    )
+    assert writes == [b"work\r", b"\r"]
+
+
+def sso_home(tmp_path, legacy=False):
+    home, _ = aws_home(tmp_path)
+    config = home / ".aws/config"
+    text = AWS_CONFIG.replace("[profile other]\nsso_session = corp\n", "")
+    key = "corp"
+    if legacy:
+        key = "https://example.awsapps.com/start"
+        text = text.split("[sso-session corp]")[0].replace(
+            "sso_session = corp", f"sso_start_url = {key}"
+        )
+    config.write_text(text)
+    token = custody.sso_cache(home) / (
+        hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest() + ".json"
+    )
+    token.parent.mkdir(parents=True)
+    token.write_text("original")
+    return token
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_private_sso_round_trip(broker, tmp_path, legacy):
+    token = sso_home(tmp_path, legacy)
+    unrelated = token.with_name("unrelated.json")
+    unrelated.write_text("keep")
+    custody.move("work")
+    assert not token.exists()
+    assert unrelated.read_text() == "keep"
+    assert "work" not in custody.public_config().read_text()
+    assert "[sso-session corp]" not in custody.public_config().read_text()
+    env = provider.clean_env(private=True)
+    cache = custody.sso_cache(Path(env["HOME"])) / token.name
+    assert cache.read_text() == "original"
+    assert cache.stat().st_mode & 0o777 == 0o600
+    cache.write_text("refreshed")
+    assert custody.restore() == "work"
+    assert token.read_text() == "refreshed"
+    assert "[profile work]" in custody.public_config().read_text()
+    if not legacy:
+        assert "[sso-session corp]" in custody.public_config().read_text()
+
+
+def test_shared_default_stays_public(broker, tmp_path, capsys):
+    token = sso_home(tmp_path)
+    config = custody.public_config()
+    config.write_text(config.read_text().replace("[default]", "[default]\nsso_session = corp"))
+    assert not setup.wants_move("work")
+    assert "separate SSO session" in capsys.readouterr().out
+    with pytest.raises(Error, match="shared_session"):
+        custody.move("work")
+    assert token.exists()
+    assert not custody.moved()
+
+
+@pytest.mark.parametrize("accept", [False, True])
+def test_cache_migration_requires_consent(broker, tmp_path, monkeypatch, accept):
+    token = sso_home(tmp_path)
+    config = custody.public_config()
+    original = config.read_text()
+    block = custody.section(original, "profile work")
+    config.write_text(original.replace(block, ""))
+    custody.private().mkdir()
+    custody.record().write_text(json.dumps({"profile": "work", "section": block}))
+    monkeypatch.setattr(ui, "confirm", lambda *_: accept)
+    setup.offer_cache_migration()
+    assert token.exists() != accept
+    assert (provider.clean_env(True)["HOME"] == str(custody.private())) == accept
+    custody.restore()
+    assert token.exists()
+
+
+@pytest.mark.parametrize("failure", ["validate", "cancel", "private", "policy", "none"])
+def test_switch_keeps_old_private_until_success(broker, monkeypatch, tmp_path, failure):
+    token = sso_home(tmp_path)
+    custody.move("narrowkey")
+    setup.sign_in("narrowkey", "us-east-1", True)
+    info = setup.rpc("status")
+    original = provider.call
+    monkeypatch.setattr(ui, "confirm", lambda *_: True)
+
+    def call(**payload):
+        if payload["profile"] == "work":
+            assert "[profile narrowkey]" not in custody.public_config().read_text()
+            if failure == "validate" or (failure == "private" and payload.get("private")):
+                raise Error("provider_failed")
+        return original(**payload)
+
+    monkeypatch.setattr(provider, "call", call)
+    keys(monkeypatch, "\x03" if failure == "cancel" else ENTER)
+    if failure == "policy":
+        monkeypatch.setattr(wizard, "proposal", lambda *_: "{}")
+    if failure == "none":
+        setup.switch_profile(info, {}, "work", "eu-west-1")
+        assert custody.moved()["profile"] == "work"
+        assert "[profile narrowkey]" in custody.public_config().read_text()
+        assert not token.exists()
+        assert broker.get("login")["profile"] == "work"
+    else:
+        with pytest.raises((Error, typer.Abort)):
+            setup.switch_profile(info, {}, "work", "eu-west-1")
+        assert custody.moved()["profile"] == "narrowkey"
+        assert "[profile narrowkey]" not in custody.public_config().read_text()
+        assert token.exists()
+        assert broker.get("login")["profile"] == "narrowkey"
+        assert broker.get("login")["private"]
+    assert not (custody.STATE / "aws-previous").exists()
+
+
+@pytest.mark.parametrize("reuse", [False, True])
+def test_confirm_existing_sso_session(broker, tmp_path, monkeypatch, reuse):
+    sso_home(tmp_path)
+    monkeypatch.setattr(ui, "choose", lambda *_: 0)
+    names = iter(["corp", "fresh"])
+    monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: next(names))
+    confirm = Mock(return_value=reuse)
+    monkeypatch.setattr(ui, "confirm", confirm)
+    monkeypatch.setattr(wizard, "aws_cli", lambda: "aws")
+    monkeypatch.setattr(wizard, "profiles", lambda: {"corp": {}, "fresh": {}})
+    command = Mock(return_value=0)
+    monkeypatch.setattr(ui, "indented_command", command)
+    expected = "corp" if reuse else "fresh"
+    assert wizard.new_profile() == (expected, None)
+    assert "https://example.awsapps.com/start" in confirm.call_args.args[0]
+    assert confirm.call_args.args[1] is False
+    assert expected in command.call_args.args[0]
+
+
+def test_changed_prompt_and_missing_end_marker_stay_visible(monkeypatch):
+    write = Mock()
+    monkeypatch.setattr(ui.os, "write", write)
+    output = ui.PromptFilter(42, {b"Region:": lambda _: "us-east-1"})
+    unknown = ui.PROMPT_START + b"Region (required): " + ui.PROMPT_END
+    assert output.feed(unknown) == unknown
+    write.assert_not_called()
+    changed = ui.PROMPT_START + b"Region:" + ui.PROMPT_START + b"New question: "
+    assert output.feed(changed) == changed
+    write.assert_called_once_with(42, b"us-east-1\r")
+
+
+def test_partial_prompt_timeout_disables_automation(monkeypatch):
+    output = ui.PromptFilter(42, {b"Session name:": lambda _: "work"})
+    assert output.feed(b"Session") == b""
+    assert output.fallback() == b"Session"
+    assert output.feed(b" name:") == b" name:"
+
+
+def test_restore_conflict_keeps_private_token(broker, tmp_path):
+    token = sso_home(tmp_path)
+    custody.move("work")
+    config = custody.public_config()
+    conflict = config.read_text() + "\n[profile work]\nsso_session = different\n"
+    config.write_text(conflict)
+    with pytest.raises(Error, match="profile_conflict"):
+        custody.restore()
+    assert config.read_text() == conflict
+    assert not token.exists()
+    assert (custody.sso_cache(custody.private()) / token.name).is_file()
+
+
+def test_sso_scope_denial_after_authentication(monkeypatch):
+    credentials = Mock(method="sso", _expiry_time=datetime.now(UTC))
+    credentials.get_frozen_credentials.return_value = ReadOnlyCredentials("fake", "fake", "fake")
+    session = Mock()
+    session._session.get_scoped_config.return_value = {
+        "sso_session": "company",
+        "sso_role_name": "Analytics",
+    }
+    session.get_credentials.return_value = credentials
+    monkeypatch.setattr(provider.boto3, "Session", lambda **_: session)
+    monkeypatch.setattr(provider, "identity", lambda *_: WHO)
+    denied = provider.ClientError({"Error": {"Code": "AccessDenied"}}, "GetScopedCredentials")
+    monkeypatch.setattr(provider, "scope", Mock(side_effect=denied))
+    with pytest.raises(Error, match="scoped_credentials_denied") as caught:
+        provider.helper({"profile": "work", "home": "eu-west-1", "op": "login"})
+    assert caught.value.detail == {
+        "profile": "work",
+        "account": WHO["Account"],
+        "role": "Analytics",
+    }
+
+
+@pytest.mark.parametrize("with_detail", [True, False])
+def test_setup_explains_missing_permission(broker, monkeypatch, with_detail):
+    detail = {"profile": "work", "account": WHO["Account"], "role": "Analytics"}
+    denied = Error("scoped_credentials_denied", detail if with_detail else None)
+    monkeypatch.setattr(provider, "call", Mock(side_effect=denied))
+    keys(monkeypatch, DOWN, ENTER)
+    result, out = run("--no-agents")
+    assert result.exit_code == 1
+    assert "AWS sign-in succeeded" in out
+    assert "AWS denied sts:GetScopedCredentials" in out
+    assert "Ask your AWS administrator" in out
+    assert "AWS sign-in failed" not in out
+    if with_detail:
+        assert "profile work" in out
+        assert WHO["Account"] in out
+        assert "Analytics" in out

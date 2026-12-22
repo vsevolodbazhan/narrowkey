@@ -1,15 +1,19 @@
 """Setup questions. Policies built here pass the same validation as a file sent to the broker."""
 
+import json
 import os
 import re
 import subprocess  # nosec B404
+from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 
 import botocore.session
 import typer
 
-from . import ui
+from . import custody, ui
+from .iam import regions
 from .policy import Policy
+from .presentation import literal
 from .schema import Error, dumps, parse, require
 
 NAME = re.compile(r"[\w.@+=,-]{1,128}")
@@ -37,16 +41,82 @@ def aws_cli():
     return found
 
 
+def portal_region(output):
+    """Use the last URL AWS rendered when accepting the start URL. Fail open to manual entry."""
+    text = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", output)
+    urls = re.findall(rb"SSO start URL \[None\]: (\S+)", text)
+    if not urls:
+        return None
+    match = re.fullmatch(rb"https://([a-zA-Z0-9-]+\.awsapps\.com)/start/?(?:#.*)?", urls[-1])
+    if not match:
+        return None
+    # Fetch only the public landing page. Never forward URL parameters or follow redirects.
+    connection = HTTPSConnection(match[1].decode(), timeout=3)
+    try:
+        connection.request("GET", "/start/")
+        response = connection.getresponse()
+        if response.status != 200:
+            return None
+        env = re.search(
+            rb'<script type="application/json" id="env">(.*?)</script>', response.read(65536), re.S
+        )
+        if env:
+            region = json.loads(env[1])["region"]
+            if isinstance(region, str) and region in regions():
+                return region
+    except HTTPException, OSError, ValueError, TypeError, KeyError, RecursionError:
+        pass
+    finally:
+        connection.close()
+    return None
+
+
 def new_profile(heading=True):
-    """Create a profile with aws login. Keep its questions and messages out of the screen."""
+    """Create a named profile with the interactive SSO wizard or console login."""
     if heading:
         ui.title("AWS profile")
-    name = typer.prompt("  Name for the new profile", default="narrowkey").strip()
-    require(NAME.fullmatch(name), "invalid_profile")
+    method = ui.choose("How do you sign in?", ["AWS access portal (SSO)", "AWS console"])
+    session = botocore.session.get_session()
+    taken = set(session.available_profiles)
+    sessions = session.full_config.get("sso_sessions", {}) if method == 0 else {}
+    private_session = None
+    if moved := custody.moved():
+        taken.add(moved["profile"])
+        if method == 0 and moved.get("sso_token"):
+            private_session = custody.values(moved["section"]).get("sso_session")
+    while True:
+        default = None if "narrowkey" in taken else "narrowkey"
+        name = typer.prompt("  Name for the new profile", default=default).strip()
+        require(NAME.fullmatch(name) and not name.startswith("-"), "invalid_profile")
+        if name in taken or name == private_session:
+            ui.warn("That profile or private session already exists. Choose a different name.")
+            continue
+        if name in sessions:
+            portal = literal(sessions[name].get("sso_start_url", "unknown portal"))
+            if not ui.confirm(f"Reuse the existing SSO session {name} for {portal}?", False):
+                continue
+        break
+    if method == 0:
+        status = ui.indented_command(
+            [aws_cli(), "configure", "sso", "--profile", name, "--no-cli-pager"],
+            prompts={
+                b"SSO session name (Recommended):": lambda _, profile=name: profile,
+                b"SSO region [None]:": portal_region,
+                b"SSO registration scopes [sso:account:access]:": lambda _: "",
+                b"CLI default output format (json if not specified) [None]:": lambda _: "",
+            },
+        )
+        require(status == 0, "login_failed")
+    else:
+        console_login(name)
     found = profiles()
-    if name in found:
-        ui.done(name)
-        return name, found[name].get("region")
+    require(name in found, "profile_not_created")
+    ui.done("Profile configured")
+    return name, found[name].get("region")
+
+
+def console_login(name):
+    """Keep AWS console login output inside the setup layout."""
     region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "us-east-1"
     typer.echo("  Opening the browser to sign in…")
     command = [aws_cli(), "login", "--profile", name, "--region", region, "--no-cli-pager"]
@@ -67,10 +137,6 @@ def new_profile(heading=True):
         if last:
             ui.error(last[:300])
         raise Error("login_failed")
-    found = profiles()
-    require(name in found, "profile_not_created")
-    ui.done("Signed in")
-    return name, found[name].get("region")
 
 
 def profile_choice():
