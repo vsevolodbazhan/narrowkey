@@ -10,6 +10,7 @@ If a request fails, read `detail` in the reply and fix the request. It names wro
 
 Prefer the MCP tools. The user approves each decision in a form inside the conversation.
 Never answer a form for the user. Use the CLI if MCP is unavailable.
+Add `--json` to `status`, `grants` and `audit`, because a terminal session gets tables for people. `propose` and `request` always print JSON.
 If the broker returns `owner_offline`, ask the user to run `narrowkey approve` in a terminal, then try again.
 If it returns `login_required`, ask the user to run `narrowkey login`.
 
@@ -40,7 +41,7 @@ The user approves each task in person, so every new task interrupts them. Grants
    {"goal":"Check batch 42","scope":{"sets":["registry"]}}
    ```
 
-2. For a pending decision, poll `get_request` or `narrowkey status --request ID` for the decision. Wait for the owner.
+2. For a pending decision, poll `get_request` or `narrowkey status --request ID --json` for the decision. Wait for the owner.
    Check `get_task` and `list_grants` before asking for another grant.
 
 3. Send a request to `request_access` or pipe JSON into `narrowkey request`.

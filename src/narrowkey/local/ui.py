@@ -1,4 +1,9 @@
-"""Terminal controls for interactive commands. Machine-facing commands stay separate."""
+"""Terminal controls for interactive commands. Machine-facing commands stay separate.
+
+Every screen goes through this module, so spacing, colour and wrapping stay the same.
+Text is printed as it is: Rich markup, highlighting and emoji codes are off, because an
+agent writes some of the text that the owner reads before a decision.
+"""
 
 import errno
 import os
@@ -8,37 +13,79 @@ import shutil
 import subprocess  # nosec B404
 import sys
 import termios
+import textwrap
+import time
 import tty
-from collections.abc import Generator, Iterator
+from collections import deque
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 
 import typer
+from rich.box import SIMPLE_HEAD
+from rich.console import Console, Group
+from rich.live import Live
+from rich.measure import Measurement
+from rich.padding import Padding
+from rich.spinner import Spinner
+from rich.table import Table
+from rich.text import Text
 
 KEY = re.compile(r"\x1b\[[0-9;]*[A-Za-z~]|\x1bO[A-Za-z]|\x1b|.", re.S)
 
 
 @contextmanager
-def keypresses() -> Generator[Iterator[str]]:
-    """Read one key at a time. Keep echo off for the whole menu so fast keys never print."""
+def keypresses(fresh=False) -> Generator[Callable[..., str]]:
+    """Yield a function that reads one key, or returns "" after a timeout.
+
+    Echo stays off for the whole menu so fast keys never print. Keys typed before the menu
+    count, unless it is fresh: nobody can approve a request before it is on the screen.
+    """
     if not sys.stdin.isatty():
-        yield iter(typer.getchar, None)
+        yield lambda timeout=None: typer.getchar()
         return
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
+    waiting: deque[str] = deque()
 
-    def read():
-        while True:
-            yield from KEY.findall(os.read(fd, 64).decode(errors="ignore"))
+    def read(timeout=None):
+        if not waiting:
+            if not select.select([fd], [], [], timeout)[0]:
+                return ""
+            data = os.read(fd, 64)
+            if not data:
+                raise typer.Abort()
+            waiting.extend(KEY.findall(data.decode(errors="ignore")))
+        return waiting.popleft() if waiting else ""
 
     try:
-        tty.setcbreak(fd, termios.TCSANOW)  # keep keys typed before the menu appeared
-        yield read()
+        tty.setcbreak(fd, termios.TCSANOW)
+        if fresh:
+            termios.tcflush(fd, termios.TCIFLUSH)
+        yield read
+    finally:
+        termios.tcsetattr(fd, termios.TCSANOW, saved)
+
+
+@contextmanager
+def silent():
+    """Keep typed keys off a line that is being redrawn. Ctrl-C still works."""
+    if not sys.stdin.isatty():
+        yield
+        return
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    mode = saved.copy()
+    mode[3] &= ~termios.ECHO
+    try:
+        termios.tcsetattr(fd, termios.TCSANOW, mode)
+        yield
     finally:
         termios.tcsetattr(fd, termios.TCSANOW, saved)
 
 
 def indented_command(command, *, prompts):
     """Answer known prompts once and relay the interactive session with a two-column margin."""
+    page.blank = False
     width, height = shutil.get_terminal_size()
     master, slave = os.openpty()
     with os.fdopen(master, "rb", buffering=0) as output, os.fdopen(slave, "wb") as terminal:
@@ -175,33 +222,222 @@ def relay(master, keyboard, prompts):
                 os.write(master, data)
 
 
-def title(text):
-    typer.secho("\n" + text, bold=True)
+# Printing
 
 
-def row(label, value, width=18):
-    typer.echo(typer.style(f"  {label:<{width}}", dim=True) + str(value))
+class Page:
+    """What this process printed: the lines so far, and whether the last one is blank."""
 
+    def __init__(self):
+        self.lines = 0
+        self.blank = False
+
+
+page = Page()
+OK, WARN, BAD = "✓", "!", "✗"
+CURSOR = "\u203a"
+STYLES = {OK: "green", WARN: "yellow", BAD: "red"}
+LABEL = 16  # labels on one screen line up, whichever function prints them
+# Rich pads each line to the widest one. Copied text should not carry that padding.
+PADDING = re.compile(r" +((?:\x1b\[0m)?\n)")
+
+
+def console(err=False):
+    return Console(stderr=err, markup=False, highlight=False, emoji=False)
+
+
+def write(renderable, *, err=False, indent=2):
+    screen = console(err)
+    with screen.capture() as captured:
+        screen.print(Padding(renderable, (0, 0, 0, indent)))
+    text = PADDING.sub(r"\1", captured.get())
+    typer.echo(text, nl=False, err=err, color=True)
+    page.lines += text.count("\n")
+    page.blank = False
+
+
+def gap():
+    """Separate two blocks with one blank line, never two."""
+    if not page.blank:
+        typer.echo()
+        page.lines += 1
+        page.blank = True
+
+
+def say(text, style="", *, err=False):
+    # Leading spaces are an extra indent for every wrapped line.
+    body = text.lstrip(" ")
+    write(Text(body, style), err=err, indent=2 + len(text) - len(body))
+
+
+def command(text):
+    """Text to copy stays on one line, whatever the width."""
+    typer.echo(f"  {text}")
+    page.lines += 1 + (len(text) + 2) // console().width
+    page.blank = False
+
+
+def title(text, *, after=True):
+    gap()
+    say(text, "bold")
+    if after:
+        gap()
+
+
+def commands(rows):
+    """Help rows of (name, description)."""
+    width = max(LABEL, *(len(name) + 3 for name, _ in rows))
+    table = grid(width)
+    for name, text in rows:
+        table.add_row(Text(name, "cyan"), Text(text))
+    write(table)
+
+
+def grid(*widths):
+    """Columns without borders. The last one wraps and never drops a character."""
+    table = Table.grid()
+    for width in widths:
+        table.add_column(min_width=width, no_wrap=True)
+    table.add_column(overflow="fold")
+    return table
+
+
+class Items:
+    """A list of names that wraps between names, not inside them."""
+
+    def __init__(self, names):
+        self.names = names
+
+    def __rich_console__(self, _, options):
+        lines = [""]
+        for i, name in enumerate(self.names):
+            item = name + ("," if i < len(self.names) - 1 else "")
+            if lines[-1] and len(lines[-1]) + 1 + len(item) > options.max_width:
+                lines.append(item)
+            else:
+                lines[-1] = f"{lines[-1]} {item}".lstrip()
+        yield Text("\n".join(lines), overflow="fold")
+
+    def __rich_measure__(self, console, options):
+        return Measurement.get(console, options, Text(", ".join(self.names)))
+
+
+def cell(value):
+    return Items(value) if isinstance(value, list) else Text(value)
+
+
+def facts(rows):
+    """Rows of (label, value). A list value wraps between its items."""
+    table = grid(max([LABEL, *(len(label) + 2 for label, _ in rows)]))
+    for label, value in rows:
+        table.add_row(Text(label, "dim"), cell(value))
+    write(table)
+
+
+def report(rows):
+    """Rows of (mark, label, value). The mark alone carries the colour."""
+    table = grid(2, max([LABEL, *(len(label) + 2 for _, label, _ in rows)]))
+    for mark, label, value in rows:
+        table.add_row(Text(mark, STYLES[mark]), Text(label), cell(value))
+    write(table)
+
+
+def table(headers, rows):
+    """A dim header, one rule and plain rows. Long cells wrap and never lose a character.
+
+    A list cell puts each part on its own line.
+    """
+    result = Table(
+        box=SIMPLE_HEAD, show_edge=False, pad_edge=False, padding=(0, 2, 0, 0), border_style="dim"
+    )
+    lines = [["\n".join(c) if isinstance(c, list) else c for c in row] for row in rows]
+    for i, header in enumerate(headers):
+        width = max((len(line) for row in lines for line in row[i].split("\n")), default=0)
+        result.add_column(
+            Text(header, "dim"), no_wrap=width <= 32 and i < len(headers) - 2, overflow="fold"
+        )
+    for row in lines:
+        result.add_row(*(Text(text) for text in row))
+    write(result)
+
+
+def note(mark, text, *, err=False, style=""):
+    """One sentence behind a mark. Wrapped lines stay behind the mark."""
+    row = grid(2)
+    row.add_row(Text(mark, f"bold {STYLES[mark]}"), Text(text, style))
+    write(row, err=err)
+
+
+def entry(mark, word, text, source=""):
+    """One line of a log: when, what happened, to what and who asked."""
+    row = grid(2, 7, 10)
+    line = Text(text)
+    line.append(f"  {source}", "dim")
+    row.add_row(Text(mark, STYLES[mark]), Text(time.strftime("%H:%M"), "dim"), Text(word), line)
+    write(row)
+
+
+def done(text):
+    note(OK, text)
+
+
+def warn(text, *, err=False):
+    note(WARN, text, err=err, style="yellow")
+
+
+def error(text):
+    note(BAD, text, err=True, style="red")
+
+
+@contextmanager
+def working(text):
+    """Show that a slow step is running. The caller prints its result."""
+    screen = console()
+    if not screen.is_terminal:
+        say(f"{text}…")
+        yield
+        return
+    line = Padding(Spinner("dots", Text(text), style="cyan"), (0 if page.blank else 1, 0, 0, 2))
+    with silent(), Live(line, console=screen, transient=True, refresh_per_second=12):
+        yield
+
+
+@contextmanager
+def folding():
+    """Remove what the block printed, if all of it is still on the screen."""
+    lines, blank, size = page.lines, page.blank, console().size
+    yield
+    screen = console()
+    count = page.lines - lines
+    if screen.is_terminal and screen.size == size and 0 < count < size.height:
+        typer.echo(f"\x1b[{count}A\x1b[J", nl=False, color=True)
+        page.lines, page.blank = lines, blank
+
+
+# Questions
 
 YES = {"y", "yes", "н", "да"}  # н and т are y and n on a Russian keyboard layout
 NO = {"n", "no", "т", "нет"}
 
 
-def warn(text):
-    typer.echo(typer.style("  ! ", fg="yellow", bold=True) + typer.style(text, fg="yellow"))
-
-
-def error(text):
-    typer.echo(typer.style("  ✗ ", fg="red", bold=True) + typer.style(text, fg="red"), err=True)
+def ask(question, *, default: str | None = "", show_default=False, suffix=" "):
+    """Wrap a long question inside the margin and read the answer on its last line."""
+    width = max(20, shutil.get_terminal_size().columns - 2)
+    *first, last = textwrap.wrap(question, width) or [""]
+    for line in first:
+        say(line)
+    answer = typer.prompt(
+        f"  {last}", default=default, show_default=show_default, prompt_suffix=suffix
+    )
+    page.lines += 1
+    page.blank = False
+    return answer.strip()
 
 
 def confirm(question, default=False):
     hint = "[Y/n]" if default else "[y/N]"
     while True:
-        answer = typer.prompt(
-            f"  {question} {hint}", default="", show_default=False, prompt_suffix=" "
-        )
-        answer = answer.strip().lower()
+        answer = ask(f"{question} {hint}").lower()
         if not answer:
             return default
         if answer in YES:
@@ -211,59 +447,66 @@ def confirm(question, default=False):
         warn("Type y or n.")
 
 
-def erase(lines):
-    if sys.stdout.isatty():
-        typer.echo(f"\033[{lines}A\033[J", nl=False, color=True)
-
-
-def done(text):
-    typer.echo(typer.style("  ✓ ", fg="green") + text)
-
-
-def choose(title_text, choices, *, multiple=False, selected=()):
-    """Use arrow keys in a terminal. Keep the selected answer in the transcript."""
-    title(title_text)
-    picks: set[int] = set(selected)
-    index = 0
-    width, lines = shutil.get_terminal_size()
-    height = min(len(choices), max(2, min(8, lines - 4)))
-    typer.secho(
-        "  ↑↓ Move   " + ("Space Select   " if multiple else "") + "Enter Confirm", dim=True
+def choose(question, choices, *, label, multiple=False, selected=()):
+    """Ask with a menu. The transcript keeps only the answer, next to its label."""
+    index, picks = menu(
+        [(choice, "") for choice in choices], heading=question, multiple=multiple, selected=selected
     )
-    try:
-        typer.echo("\033[?25l", nl=False, color=True)
-        with keypresses() as keys:
-            index, picks = navigate(keys, choices, index, picks, multiple, height, width)
-    finally:
-        typer.echo("\033[?25h", nl=False, color=True)
-    typer.echo("\033[1A\033[J", nl=False, color=True)
-    if multiple:
-        done(", ".join(choices[i] for i in sorted(picks)) or "Skipped")
-        return sorted(picks)
-    done(choices[index])
-    return index
+    answer = [choices[i] for i in sorted(picks)] or ["None"] if multiple else choices[index]
+    report([(OK, label, answer)])
+    return sorted(picks) if multiple else index
 
 
-def navigate(keys, choices, index, picks, multiple, height, width):
-    while True:
+def menu(rows, *, heading="", multiple=False, selected=(), start=0, fresh=False, until=None):
+    """Move with the arrow keys over (label, value) rows and leave nothing behind.
+
+    Return (index, picks). The index is None if the time in until passes first.
+    """
+    index: int = start
+    picks: set[int] = set(selected)
+    screen = console()
+    height = min(len(rows), max(3, screen.height - 6))
+    width = max(LABEL if any(value for _, value in rows) else 0, *(len(row[0]) for row in rows))
+
+    def view():
+        table = grid(2, *([4] if multiple else []), *([width] if any(v for _, v in rows) else []))
         first = max(0, index - height + 1)
         for i in range(first, first + height):
-            mark = "> " if i == index else "  "
+            label, value = rows[i]
+            on = i == index
+            cells = [Text(CURSOR if on else "", "cyan")]
             if multiple:
-                mark += "[x] " if i in picks else "[ ] "
-            line = "  " + mark + choices[i]
-            if len(line) >= width:
-                line = line[: max(1, width - 2)] + "…"
-            typer.secho(line, bold=i == index, fg="cyan" if i == index else None)
-        key = next(keys)
-        typer.echo(f"\033[{height}A\033[J", nl=False, color=True)
-        if key in ("\x1b[A", "\x1bOA", "k"):
-            index = (index - 1) % len(choices)
-        elif key in ("\x1b[B", "\x1bOB", "j"):
-            index = (index + 1) % len(choices)
-        elif key == " " and multiple:
-            picks.symmetric_difference_update({index})
-        elif key in ("\r", "\n"):
-            return index, picks
-        elif key in ("\x1b", "\x03"):
-            raise typer.Abort()
+                cells.append(Text("[x]" if i in picks else "[ ]", "cyan" if on else ""))
+            cells.append(Text(label, "bold cyan" if on else ""))
+            if value:
+                cells.append(cell(value))
+            table.add_row(*cells)
+        keys = Text("↑↓ Move   " + ("Space Select   Enter Confirm" if multiple else "Enter Select"))
+        keys.stylize("dim")
+        if until is not None:
+            left = max(0, int(until - time.time()))
+            keys.append(f"   {left // 60}:{left % 60:02} left", "yellow" if left < 30 else "dim")
+        parts = [table, Text(), keys]
+        if heading:
+            parts = [Text(heading, "bold"), *parts]
+        return Padding(Group(*parts), (0 if page.blank else 1, 0, 0, 2))
+
+    with (
+        keypresses(fresh) as press,
+        Live(view(), console=screen, auto_refresh=False, transient=True) as live,
+    ):
+        while True:
+            live.update(view(), refresh=True)
+            if until is not None and time.time() >= until:
+                return None, picks
+            key = press(None if until is None else 0.5)
+            if key in ("\x1b[A", "\x1bOA", "k"):
+                index = (index - 1) % len(rows)
+            elif key in ("\x1b[B", "\x1bOB", "j"):
+                index = (index + 1) % len(rows)
+            elif key == " " and multiple:
+                picks.symmetric_difference_update({index})
+            elif key in ("\r", "\n"):
+                return index, picks
+            elif key in ("\x1b", "\x03"):
+                raise typer.Abort()

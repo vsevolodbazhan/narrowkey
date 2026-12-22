@@ -170,47 +170,45 @@ Do not open an operating system window or restore tasks after a restart. Do not 
 ```text
 $ narrowkey setup
 
-Narrowkey setup
+  Narrowkey 0.3.0
 
-AWS profile
-  > narrowkey
-    narrowkey-mgmt
-    Sign in to another account
+  ✓ AWS profile     narrowkey
+  ✓ Signed in
+  ✓ AWS account     123456789012 / Investigator
+  ! Protection      Development
 
-Opening the browser to sign in to narrowkey…
-✓ Signed in
+  Agents can use the narrowkey profile directly and skip Narrowkey.
+  Move it into Narrowkey? The AWS CLI will no longer see it. [Y/n]
+  ✓ Moved narrowkey out of ~/.aws/config
+  ✓ Decisions       Ask me each time
 
-AWS account       123456789012
-Role              Investigator
-Regions           Any
-Local protection  Development
+  Which agents should use Narrowkey?
+  › [x] Codex
+    [x] Claude Code
+    [ ] Gemini CLI
+    [ ] OpenCode
+    [ ] Claude Desktop
+    [ ] T3 Code
 
-Agents can use the narrowkey profile directly and skip Narrowkey.
-Move it into Narrowkey? The AWS CLI will no longer see it. [Y/n]
-✓ Moved narrowkey out of ~/.aws/config
+  ↑↓ Move   Space Select   Enter Confirm
+```
 
-How should Narrowkey decide requests?
-  > Ask me each time
-    Configure custom rules
+A menu disappears after the answer. The transcript continues with one line for each answer:
 
-Agent integrations
-  [x] Codex
-  [x] Claude Code
-  [ ] Gemini CLI
-  [ ] OpenCode
-  [ ] Claude Desktop
-  [ ] T3 Code
+```text
+  ✓ Agents          Codex, Claude Code
 
-Codex        ~/.codex/config.toml, ~/.agents/skills/narrowkey
-Claude Code  ~/.claude.json, ~/.claude/skills/narrowkey
-Apply? [Y/n]
+  Codex           ~/.codex/config.toml, ~/.agents/skills/narrowkey/SKILL.md
+  Claude Code     ~/.claude.json, ~/.claude/skills/narrowkey/SKILL.md
 
-✓ Narrowkey starts when you sign in
-✓ Codex connected
-✓ Claude Code connected
+  Apply? [Y/n]
+  ✓ Narrowkey starts when you sign in
+  ✓ Codex connected
+  ✓ Claude Code connected
+  ! Restart Codex and Claude Code to load Narrowkey.
 
-Setup complete
-Ask an agent to do something on AWS. You approve in the conversation.
+  ✓ Setup complete
+    Ask an agent to do something on AWS. You approve in the conversation.
 ```
 
 1. Run setup in one interactive terminal. Reject piped input. Do not ask for a recovery code or a second terminal.
@@ -234,28 +232,37 @@ Ask an agent to do something on AWS. You approve in the conversation.
 7. Test a connection, list the tools, and check a denied sample request without calling AWS. Report failures per target.
 
 Show each answer in the transcript after the user selects it. Show technical details only in `narrowkey doctor` or on errors.
-Show a short sentence for each error, not a stack trace. Keep JSON output for programmatic commands.
+Show a short sentence for each error, not a stack trace. Keep JSON output for programs.
 
 ```text
 $ narrowkey setup
 
-Narrowkey setup
+  Narrowkey 0.3.0
 
-AWS account       123456789012
-Role              Investigator
-Regions           Any
-Decisions         Ask me each time
-Agents            Codex, Claude Code
+  Restart Narrowkey to use the new version? Active tasks end. [Y/n]
+  ✓ Narrowkey restarted
 
-Restart Narrowkey to use the new version? Active tasks end. [Y/n]
-✓ Narrowkey restarted
+    AWS account     123456789012 / Investigator
+    Decisions       Ask me each time
+    Agents          Codex, Claude Code
+  › Done
 
-What do you want to change?
-  > Nothing
-    AWS profile
-    Decisions
-    Agents
+  ↑↓ Move   Enter Select
 ```
+
+The current settings are the menu. It starts on **Done**, so that Enter alone changes nothing.
+After a change, show the menu again with the new values.
+
+### Terminal output
+
+Use one layout for all screens. Colors show only a state or the selected item: `✓` for good, `!` for a warning, and `✗` for a problem.
+Obey `NO_COLOR`. Wrap long values behind their label at any width. Do not cut a value.
+Show a spinner during each slow step and replace it with the result.
+Print agent text as it is. Do not interpret markup, links, or control characters in it.
+
+Print each approval request in full above the menu, so that a small terminal cannot hide a part of it. **Deny** is the first choice.
+Ignore keys that the user pressed before the menu appeared. Show the time left and close the menu when the request expires.
+After the decision, fold the request into one log line if all of it is still on the screen.
 
 Rerun `narrowkey setup` safely. Ask about a restart only after an upgrade. Add one target with `--agents codex` or skip integrations with `--no-agents`.
 Do not duplicate servers, replace custom skills, reset policy, or repeat login for a valid session.
@@ -1205,20 +1212,24 @@ Reject unknown options and repeated arguments. Use these command forms after `na
 | Command | Arguments |
 |---|---|
 | `login` | None. Run it in an interactive terminal. |
-| `lock`, `logout` | None |
-| `resume` | Exactly one of `--task ID` or `--all` |
-| `close`, `audit` | One task ID |
-| `unlock` | One target, one permission choice, and `--duration DURATION` in policy duration format |
+| `lock`, `logout` | Optional `--json` |
+| `resume` | Exactly one of `--task ID` or `--all`, optional `--json` |
+| `close`, `audit` | One task ID, optional `--json` |
+| `unlock` | One target, one permission choice, `--duration DURATION` in policy duration format, and optional `--json` |
 | `propose`, `request` | One JSON object matching `create_task` or `request_access` on stdin or with `--json FILE` |
-| `status` | No arguments for broker status, optional `--json`, or one of `--request ID` and `--task ID` |
-| `grants` | `--task ID` |
+| `status` | No arguments for broker status, or one of `--request ID` and `--task ID`, optional `--json` |
+| `grants` | `--task ID`, optional `--json` |
 | `exec` | `--grant ID -- COMMAND [ARG ...]` |
 | `setup` | No arguments, `--agents NAME`, or `--no-agents` |
 | `doctor` | Optional `--json` |
 | `approve`, `serve`, `uninstall`, `version` | None |
 | `mcp` | Optional `--client NAME` |
-| `catalog` | `refresh` |
-| `policy` | `show`, `edit`, `validate FILE`, or `apply FILE` |
+| `catalog` | `refresh`, optional `--json` |
+| `policy` | `show`, `edit`, `validate FILE`, or `apply FILE`, optional `--json` |
+
+Help hides `serve`, `mcp`, and `run`, which other programs start or which only give guidance.
+The commands with `--json` print a readable screen in a terminal and JSON everywhere else. `propose`, `request`, and `exec` errors are always JSON.
+In a terminal, `resume`, `unlock`, and `catalog refresh` wait for the decision. As JSON, they return the pending request.
 
 For `request`, the optional `--task ID` and `--full` shortcuts set `task_id` and `mode` respectively.
 Omit the corresponding keys from JSON when using these shortcuts. Reject duplicate sources.
